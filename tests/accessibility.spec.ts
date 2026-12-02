@@ -4,6 +4,7 @@ import { accounts } from "./fixtures/accounts";
 import { details, movements } from "./fixtures/savingsDetails";
 import { savingsCharges } from "./fixtures/savingsCharges";
 import { clientId, login, productId, template } from "./fixtures/savings";
+import { scheduleFor, simulationProducts } from "./fixtures/loanSimulation";
 
 // MX-492 (US-E12-06): the whole app, screen by screen, at three widths. It FAILS on:
 //   - any WCAG 2.1 A / AA violation found by axe (after the animations have settled),
@@ -552,8 +553,22 @@ async function customerBackend(page: Page) {
     if (path === "savingsaccounts/42") return fulfill(route, details());
     if (path === "savingsaccounts/42/charges") return fulfill(route, savingsCharges());
     if (path === "savingsaccounts/42/transactions/103") return fulfill(route, movements()[0]);
+    if (path === "loans/simulate/products") return fulfill(route, simulationProducts());
+    if (path === "loans/simulate") return fulfill(route, scheduleFor(request.postDataJSON()));
     return fulfill(route, {});
   });
+}
+
+/** The public loan simulator (MX-472), from the landing: no sign-in. */
+async function openSimulator(page: Page, loan: string) {
+  // The way of "landing: credit simulator", which works at every width.
+  await openSolution(page);
+  await page.getByRole("button", { name: "Mi crédito", exact: true }).click();
+  await page.getByRole("button", { name: "Simular con créditos reales", exact: true }).click();
+  // By role: the text of a label around a select includes its options.
+  await dialog(page)
+    .getByRole("combobox", { name: "Producto de préstamo", exact: true })
+    .selectOption({ label: loan });
 }
 
 async function customerSignIn(page: Page) {
@@ -629,6 +644,26 @@ const customerScreens: Screen[] = [
       await p.getByLabel("Repite la nueva contraseña", { exact: true }).fill("b");
       await p.getByRole("button", { name: "Continuar", exact: true }).click();
       await p.getByRole("alert").first().waitFor();
+    },
+    keyboard: true,
+  },
+  {
+    name: "simulator: form with an error",
+    open: async (p) => {
+      await openSimulator(p, "Synthetic monthly loan");
+      await dialog(p).getByLabel("Número de pagos", { exact: true }).fill("99");
+      await dialog(p).getByRole("button", { name: "Simular", exact: true }).click();
+      await dialog(p).getByRole("alert").waitFor();
+    },
+    keyboard: true,
+  },
+  {
+    name: "simulator: result",
+    open: async (p) => {
+      // The fortnightly loan: a weekly rate, flat interest and a wide schedule.
+      await openSimulator(p, "Synthetic fortnightly loan");
+      await dialog(p).getByRole("button", { name: "Simular", exact: true }).click();
+      await dialog(p).getByRole("heading", { name: "Tu simulación" }).waitFor();
     },
     keyboard: true,
   },
@@ -744,15 +779,24 @@ test.describe("keyboard and language", () => {
     await expect(page.locator("#contenido")).toBeAttached();
   });
 
-  for (const open of ["login", "demo"] as const) {
+  for (const open of ["login", "demo", "simulation"] as const) {
     test(`a ${open} dialog closes with Escape and gives the focus back where it was`, async ({
       page,
     }) => {
+      // The simulator is offered only on a site set up for a bank.
+      if (open === "simulation") await customerBackend(page);
       await page.goto("/");
+      if (open === "simulation")
+        await page
+          .locator(".product-switcher")
+          .getByRole("button", { name: "Mi crédito", exact: true })
+          .click();
       const opener =
         open === "login"
           ? page.getByRole("button", { name: "Banca en línea", exact: true }).first()
-          : page.getByRole("button", { name: "Conoce tu banca", exact: true });
+          : open === "demo"
+            ? page.getByRole("button", { name: "Conoce tu banca", exact: true })
+            : page.getByRole("button", { name: "Simular con créditos reales", exact: true });
       await opener.focus();
       await page.keyboard.press("Enter");
       await expect(dialog(page)).toBeVisible();

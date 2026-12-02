@@ -32,10 +32,13 @@ import { Brand, Eyebrow, Modal, Reveal, TextLink } from "./components/ui";
 import ProductPreview from "./components/ProductPreview";
 import { Contact, Legal, Onboarding } from "./components/Access";
 import { CustomerAccess, CustomerHome } from "./components/CustomerAccess";
+import { LoanSimulator } from "./components/LoanSimulator";
 import { NetworkStatus } from "./components/NetworkStatus";
 import type { CustomerSession } from "./lib/authentication/client";
 import { authenticationMessages } from "./lib/authentication/messages";
 import type { BankView, Product, Segment } from "./lib/demo";
+import { createLoanSimulationClient } from "./lib/loans/simulation";
+import { getSelfServiceConfig } from "./lib/self-service";
 import { LocaleToggle, LocalizedTree } from "./i18n";
 
 const DemoBank = lazy(() => import("./components/Banking"));
@@ -44,6 +47,7 @@ type ModalType =
   | "onboarding"
   | "contact"
   | "demo"
+  | "simulation"
   | "privacidad"
   | "terminos"
   | "proteccion"
@@ -212,6 +216,22 @@ export default function App() {
   const [toast, setToast] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
   const reducedMotion = useReducedMotion();
+  // The simulator with the institution's own loans, only on a site set up for one.
+  const [simulator, setSimulator] = useState(false);
+  const [simulationClient] = useState(() => createLoanSimulationClient());
+
+  useEffect(() => {
+    let active = true;
+    void getSelfServiceConfig().then(
+      () => {
+        if (active) setSimulator(true);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 16);
@@ -782,6 +802,7 @@ export default function App() {
                   segment={segment}
                   onDemo={openDemo}
                   onContact={() => openModal("contact")}
+                  onSimulate={simulator ? () => openModal("simulation") : undefined}
                 />
               </Reveal>
             </div>
@@ -1290,9 +1311,12 @@ export default function App() {
                     ? "Abre tu experiencia de prueba"
                     : modal === "contact"
                       ? "Contacta a MIFOS"
-                      : "Información y condiciones"
+                      : modal === "simulation"
+                        ? "Simulador de crédito"
+                        : "Información y condiciones"
             }
             wide={modal === "demo"}
+            size={modal === "simulation" ? "medium" : undefined}
             onClose={() => setModal(null)}
           >
             {modal === "login" ? (
@@ -1321,6 +1345,8 @@ export default function App() {
               />
             ) : modal === "contact" ? (
               <Contact initialProduct={product} />
+            ) : modal === "simulation" ? (
+              <LoanSimulator client={simulationClient} onSignIn={() => setModal("login")} />
             ) : modal === "demo" ? (
               <Suspense
                 fallback={

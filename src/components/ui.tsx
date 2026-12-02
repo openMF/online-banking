@@ -99,11 +99,14 @@ export function Modal({
   title,
   onClose,
   wide = false,
+  size,
 }: {
   children: ReactNode;
   title: string;
   onClose: () => void;
   wide?: boolean;
+  /** Between the usual dialog and a wide one: a form with a table under it. */
+  size?: "medium";
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -128,7 +131,7 @@ export function Modal({
       <dialog
         ref={dialog}
         aria-labelledby={titleId}
-        className={`app-dialog ${wide ? "app-dialog-wide" : ""}`}
+        className={`app-dialog ${wide ? "app-dialog-wide" : ""} ${size === "medium" ? "app-dialog-medium" : ""}`}
         onCancel={(event) => {
           event.preventDefault();
           closeRef.current();

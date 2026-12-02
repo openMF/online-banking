@@ -1,5 +1,6 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import enUS from "../src/i18n/locales/en-US.json" with { type: "json" };
+import { scheduleFor, simulationProducts } from "./fixtures/loanSimulation";
 
 type Locale = "es-MX" | "en-US";
 const english = enUS.messages as Record<string, string>;
@@ -293,6 +294,64 @@ for (const locale of ["es-MX", "en-US"] as const) {
     await expect(page.locator("#mobile-navigation")).toBeVisible();
     await check("mobile menu");
 
+    expect(leaks).toEqual([]);
+    expect(
+      await page.evaluate(
+        () => (window as Window & { __missingI18n?: string[] }).__missingI18n ?? [],
+      ),
+    ).toEqual([]);
+  });
+}
+
+// The public loan simulator (MX-472) needs a bank, which the walk above runs without.
+const simulatorBank = "https://i18n-bank.invalid/fineract-provider/api/v1/self";
+async function withSimulatorBank(page: Page) {
+  const fulfill = (route: Route, data: unknown) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify(data) });
+  await page.route("**/runtime-config.json", (route) =>
+    fulfill(route, { baseUrl: simulatorBank, tenantId: "i18n" }),
+  );
+  await page.route(`${simulatorBank}/**`, (route) =>
+    route.request().url().endsWith("/loans/simulate/products")
+      ? fulfill(route, simulationProducts())
+      : fulfill(route, scheduleFor(route.request().postDataJSON())),
+  );
+}
+
+for (const locale of ["es-MX", "en-US"] as const) {
+  test(`the loan simulator shows no text in the other language (${locale})`, async ({ page }) => {
+    const { t } = phrases(locale);
+    const leaks: string[] = [];
+    const check = async (screen: string) => {
+      for (const text of await untranslated(page, locale)) leaks.push(`${screen}: ${text}`);
+    };
+    await withSimulatorBank(page);
+    await openWith(page, locale);
+    await page
+      .locator(".product-switcher")
+      .getByRole("button", { name: t("Mi crédito"), exact: true })
+      .click();
+    await page.getByRole("button", { name: t("Simular con créditos reales") }).click();
+    const dialog = page.getByRole("dialog");
+    const loan = dialog.getByRole("combobox", { name: t("Producto de préstamo"), exact: true });
+    const simulate = dialog.getByRole("button", { name: t("Simular"), exact: true });
+    await loan.selectOption({ label: "Synthetic monthly loan" });
+    await dialog.getByLabel(t("Número de pagos")).fill("99");
+    await simulate.click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await check("simulator, a value out of the limits");
+    // A weekly rate, flat interest and a payment every two weeks; then fixed values; then no interest.
+    for (const name of [
+      "Synthetic fortnightly loan",
+      "Synthetic fixed loan",
+      "Synthetic interest-free loan",
+    ]) {
+      await loan.selectOption({ label: name });
+      await check(`simulator, ${name}`);
+      await simulate.click();
+      await expect(dialog.getByRole("heading", { name: t("Tu simulación") })).toBeVisible();
+      await check(`simulation, ${name}`);
+    }
     expect(leaks).toEqual([]);
     expect(
       await page.evaluate(
