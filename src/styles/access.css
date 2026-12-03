@@ -1203,3 +1203,109 @@ body:has(dialog[open]) .network-status-region:not(.in-dialog) {
     grid-column: 1 / -1;
   }
 }
+
+/* The public loan simulator (US-E05-03): wider than a form, so its schedule has room. */
+.app-dialog-medium {
+  max-width: 760px;
+}
+.preview-calculator > .button + .button {
+  margin-top: 8px;
+}
+.loan-simulator {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.loan-simulator .modal-heading {
+  margin-bottom: 18px;
+}
+.loan-simulator .loan-details {
+  margin: 0;
+  font-size: 13px;
+}
+.loan-simulator dt {
+  color: var(--muted);
+}
+.loan-simulator dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.loan-simulator-terms {
+  padding: 14px;
+  border-radius: 6px;
+  background: #faf7f3;
+}
+.loan-simulator-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.loan-simulator-field > label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.loan-simulator-hint,
+.loan-simulator-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--muted);
+}
+.loan-simulation-result {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 28px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.loan-simulation-result h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 500;
+}
+.loan-simulation-result > .button {
+  width: 100%;
+  min-height: 45px;
+  font-size: 12px;
+}
+/* Only the schedule scrolls sideways on a phone, never the page (WCAG 1.4.10). */
+.loan-schedule-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.loan-schedule {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.loan-schedule caption {
+  padding: 10px 12px;
+  text-align: left;
+  font-weight: 600;
+}
+.loan-schedule th,
+.loan-schedule td {
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+}
+.loan-schedule thead th {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.loan-schedule th:first-child,
+.loan-schedule thead th:nth-child(2),
+.loan-schedule td:nth-child(2) {
+  text-align: left;
+}

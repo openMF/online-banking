@@ -24,11 +24,14 @@ export default function ProductPreview({
   segment,
   onDemo,
   onContact,
+  onSimulate,
 }: {
   product: Product;
   segment: Segment;
   onDemo: (view?: BankView) => void;
   onContact: () => void;
+  /** Opens the simulator with the institution's real loans; without it there is no such button. */
+  onSimulate?: () => void;
 }) {
   const [hidden, setHidden] = useState(false);
   const [previewTab, setPreviewTab] = useState<"overview" | "activity">(
@@ -352,6 +355,12 @@ export default function ProductPreview({
                     Consultar condiciones reales
                     <ArrowUpRight size={14} />
                   </button>
+                  {product === "credito" && onSimulate && (
+                    <button className="button button-outline button-small" onClick={onSimulate}>
+                      Simular con créditos reales
+                      <ArrowRight size={14} />
+                    </button>
+                  )}
                 </div>
               )}
             </motion.div>
