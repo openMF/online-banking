@@ -412,6 +412,24 @@ describe("calculateLoanSchedule adapter", () => {
       ["no interest", (s) => Object.assign(s, { totalInterestCharged: null })],
       ["no principal", (s) => Object.assign(s, { totalPrincipalExpected: undefined })],
       ["negative fees", (s) => (s.totalFeeChargesCharged = -1)],
+      // Every row and the summary agree, but 10 is never repaid.
+      [
+        "principal left unpaid",
+        (s) => {
+          Object.assign(row(s, 3), {
+            principalDue: 1000,
+            totalDueForPeriod: 1000,
+            principalLoanBalanceOutstanding: 10,
+          });
+          Object.assign(s, { totalPrincipalExpected: 2990, totalRepaymentExpected: 3020 });
+        },
+      ],
+      // A summary that is not the sum of the payments it sums up.
+      ["a total principal that is not the sum", (s) => (s.totalPrincipalExpected = 2990)],
+      ["a total interest that is not the sum", (s) => (s.totalInterestCharged = 0)],
+      ["total fees that are not the sum", (s) => (s.totalFeeChargesCharged = 5)],
+      ["total penalties that are not the sum", (s) => (s.totalPenaltyChargesCharged = 5)],
+      ["a total to repay that is not the sum", (s) => (s.totalRepaymentExpected = 3000)],
     ];
     for (const [label, change] of broken) {
       const schedule = simulationSchedule();

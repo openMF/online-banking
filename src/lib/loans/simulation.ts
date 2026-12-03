@@ -377,6 +377,8 @@ export function parseSimulation(
     owing = balance;
     return installment;
   });
+  // The payments repay the whole loan.
+  if (differ(owing, 0)) return malformed();
   // A down payment comes with regular payments, never alone.
   const regular = installments.filter((installment) => !installment.downPayment);
   if (regular.length === 0) return malformed();
@@ -386,17 +388,31 @@ export function parseSimulation(
     (differ(disbursement.amount, requested.principal) || regular.length !== requested.repayments)
   )
     return malformed();
+  const totals = {
+    principal: owed(data.totalPrincipalExpected, true),
+    interest: owed(data.totalInterestCharged, true),
+    fees: owed(data.totalFeeChargesCharged),
+    penalties: owed(data.totalPenaltyChargesCharged),
+    repayment: owed(data.totalRepaymentExpected, true),
+  };
+  // The summary is the sum of the payments it sums up.
+  const summed = installments.reduce(
+    (sum, { principal, interest, fees, penalties, total }) => ({
+      principal: sum.principal + principal,
+      interest: sum.interest + interest,
+      fees: sum.fees + fees,
+      penalties: sum.penalties + penalties,
+      repayment: sum.repayment + total,
+    }),
+    { principal: 0, interest: 0, fees: 0, penalties: 0, repayment: 0 },
+  );
+  const parts = Object.keys(totals) as (keyof typeof totals)[];
+  if (parts.some((part) => differ(totals[part], summed[part]))) return malformed();
   return {
     currency: { code: product.currency.code, decimalPlaces: currency.decimalPlaces as number },
     termInDays: data.loanTermInDays,
     disbursement,
-    totals: {
-      principal: owed(data.totalPrincipalExpected, true),
-      interest: owed(data.totalInterestCharged, true),
-      fees: owed(data.totalFeeChargesCharged),
-      penalties: owed(data.totalPenaltyChargesCharged),
-      repayment: owed(data.totalRepaymentExpected, true),
-    },
+    totals,
     installments,
   };
 }
