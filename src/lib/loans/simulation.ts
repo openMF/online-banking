@@ -319,8 +319,15 @@ function day(value: unknown): string {
   return validDate(result) ? result : malformed();
 }
 
-/** Adapter for the schedule `calculateLoanSchedule` answers for `product`. Refuses it on any doubt. */
-export function parseSimulation(data: unknown, product: SimulationProduct): Simulation {
+/**
+ * Adapter for the schedule `calculateLoanSchedule` answers for `product`, and for the `requested`
+ * amount and number of payments when given. Refuses it on any doubt.
+ */
+export function parseSimulation(
+  data: unknown,
+  product: SimulationProduct,
+  requested?: { principal: number; repayments: number },
+): Simulation {
   if (!record(data)) return malformed();
   const currency = data.currency;
   if (
@@ -329,6 +336,10 @@ export function parseSimulation(data: unknown, product: SimulationProduct): Simu
     !currencyPlaces(currency.decimalPlaces)
   )
     return malformed();
+  // Two amounts are the same when they differ by less than half the currency's smallest unit:
+  // Fineract rounds each one, and a sum of decimals is not exact in binary.
+  const differ = (a: number, b: number) =>
+    Math.abs(a - b) >= 0.5 * 10 ** -(currency.decimalPlaces as number);
   if (!positiveId(data.loanTermInDays)) return malformed();
   const periods = data.periods;
   if (!Array.isArray(periods) || periods.length < 2) return malformed();
@@ -338,6 +349,7 @@ export function parseSimulation(data: unknown, product: SimulationProduct): Simu
   const disbursement = { date: day(first.dueDate), amount: owed(first.principalDisbursed, true) };
   if (disbursement.amount <= 0) return malformed();
   let previous = disbursement.date;
+  let owing = disbursement.amount;
   const installments = rows.map((row, index): Installment => {
     if (!record(row) || row.period !== index + 1) return malformed();
     if (row.downPaymentPeriod != null && typeof row.downPaymentPeriod !== "boolean")
@@ -352,15 +364,28 @@ export function parseSimulation(data: unknown, product: SimulationProduct): Simu
       fees: owed(row.feeChargesDue),
       penalties: owed(row.penaltyChargesDue),
       total: owed(row.totalDueForPeriod, true),
-      balance: owed(row.principalLoanBalanceOutstanding),
+      // Fineract always sends it, a zero as 0: a missing one is not read as nothing left to pay.
+      balance: owed(row.principalLoanBalanceOutstanding, true),
     };
     // Payments come in order, each after the period it closes.
     if (installment.due < previous || installment.from > installment.due) return malformed();
+    // A payment is its parts, and what is still owed goes down by its principal.
+    const { principal, interest, fees, penalties, total, balance } = installment;
+    if (differ(principal + interest + fees + penalties, total)) return malformed();
+    if (differ(owing - principal, balance)) return malformed();
     previous = installment.due;
+    owing = balance;
     return installment;
   });
   // A down payment comes with regular payments, never alone.
-  if (installments.every((installment) => installment.downPayment)) return malformed();
+  const regular = installments.filter((installment) => !installment.downPayment);
+  if (regular.length === 0) return malformed();
+  // The schedule of what was asked for, not of another amount or number of payments.
+  if (
+    requested &&
+    (differ(disbursement.amount, requested.principal) || regular.length !== requested.repayments)
+  )
+    return malformed();
   return {
     currency: { code: product.currency.code, decimalPlaces: currency.decimalPlaces as number },
     termInDays: data.loanTermInDays,
@@ -530,7 +555,7 @@ export function createLoanSimulationClient({
         throw new SimulationError("invalid", rejectedField(answer.data));
       if (answer.status === 404) throw new SimulationError("missing");
       if (!answer.ok) throw new SimulationError("unavailable");
-      return parseSimulation(answer.data, product);
+      return parseSimulation(answer.data, product, input);
     },
   };
 }

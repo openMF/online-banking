@@ -38,7 +38,8 @@ const calculationMessages: Record<SimulationFailure, string> = {
   offline,
   unavailable: calculationUnavailable,
   invalid: refused,
-  missing: "Este crédito ya no está disponible. Actualizamos la lista.",
+  // The list is read again, but it may fail: nothing is said about it here.
+  missing: "Este crédito ya no está disponible.",
   malformed,
   cancelled: calculationUnavailable,
 };
@@ -192,6 +193,8 @@ export function LoanSimulator({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // While the list is read again, the loan or its limits may be about to change.
+    if (loadingList) return;
     if (!product) {
       changed();
       setProblem({ field: "product", kind: "empty" });
@@ -415,7 +418,7 @@ export function LoanSimulator({
             {problem ? problemText(problem) : t(calculationMessages[failure!.code])}
           </p>
         )}
-        <button type="submit" className="button button-primary">
+        <button type="submit" className="button button-primary" disabled={loadingList}>
           {t("Simular")}
         </button>
       </form>

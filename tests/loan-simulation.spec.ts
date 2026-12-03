@@ -14,15 +14,31 @@ type State = {
   listStatuses: number[];
   /** What the next calculation answers, a schedule for its values when unset. */
   calculation?: (body: Record<string, number>) => Answer;
+  /** The statuses of the next reads of the runtime configuration, 200 once they run out. */
+  configStatuses: number[];
+  configReads: number;
 };
 
 async function configure(page: Page, options: Partial<State> & { configured?: boolean } = {}) {
-  const state: State = { list: [], calculations: [], listStatuses: [], ...options };
+  const state: State = {
+    list: [],
+    calculations: [],
+    listStatuses: [],
+    configStatuses: [],
+    configReads: 0,
+    ...options,
+  };
   const fulfill = (route: Route, data: unknown, status = 200) =>
     route.fulfill({ status, contentType: "application/json", body: JSON.stringify(data) });
-  await page.route("**/runtime-config.json", (route) =>
-    fulfill(route, options.configured === false ? null : { baseUrl, tenantId: "mx472-synthetic" }),
-  );
+  await page.route("**/runtime-config.json", (route) => {
+    state.configReads += 1;
+    const status = state.configStatuses.shift() ?? 200;
+    if (status !== 200) return fulfill(route, { error: "restarting" }, status);
+    return fulfill(
+      route,
+      options.configured === false ? null : { baseUrl, tenantId: "mx472-synthetic" },
+    );
+  });
   // A cookie of the bank must never travel with the simulator's requests.
   await page
     .context()
@@ -90,6 +106,39 @@ test("a site without a bank keeps the illustrative calculator only, and asks not
   await expect(page.getByRole("button", { name: /Consultar condiciones reales/ })).toBeVisible();
   await expect(entry(page)).toHaveCount(0);
   expect(state.list).toHaveLength(0);
+});
+
+test("a configuration that could not be read while the page loaded is read again for the button", async ({
+  page,
+}) => {
+  // The service restarts as the page loads: the loader tries three times, then gives up.
+  const state = await configure(page, { configStatuses: [503, 503, 503] });
+  const gaveUp = page.waitForEvent("console", (message) =>
+    message.text().startsWith("[Self Service]"),
+  );
+  await page.goto("/");
+  await gaveUp;
+  expect(state.configReads).toBe(3);
+  // Showing the credit preview reads it again, and this time it works.
+  await credit(page);
+  await expect(entry(page)).toBeVisible();
+  expect(state.configReads).toBe(4);
+});
+
+test("a site without a bank reads its configuration only once", async ({ page }) => {
+  const state = await configure(page, { configured: false });
+  const known = page.waitForEvent("console", (message) =>
+    message.text().startsWith("[Self Service]"),
+  );
+  await page.goto("/");
+  await known;
+  await credit(page);
+  await page.locator(".product-switcher").getByRole("button", { name: "Mi cuenta" }).click();
+  await credit(page);
+  await expect(page.getByText("Dale forma a ese gran proyecto.")).toBeVisible();
+  // A configuration that is not there stays not there: showing products asks nothing again.
+  expect(state.configReads).toBe(1);
+  await expect(entry(page)).toHaveCount(0);
 });
 
 test("simulates a loan with the tenant only, and shows its schedule", async ({ page }) => {
@@ -168,9 +217,7 @@ test("puts a value the bank refused on its field, and reads the list again when 
 
   state.calculation = () => [404, { developerMessage: "SECRET_INTERNAL_STACK" }];
   await dialog(page).getByRole("button", { name: "Simular", exact: true }).click();
-  await expect(dialog(page).getByRole("alert")).toHaveText(
-    "Este crédito ya no está disponible. Actualizamos la lista.",
-  );
+  await expect(dialog(page).getByRole("alert")).toHaveText("Este crédito ya no está disponible.");
   await expect(dialog(page).getByLabel("Producto de préstamo")).toBeFocused();
   await expect(dialog(page).getByLabel("Producto de préstamo")).toHaveValue("");
   await expect.poll(() => state.list.length).toBe(2);

@@ -14,6 +14,7 @@ import { LoanSimulator } from "./LoanSimulator";
 import {
   decreasingPayments,
   lastPaymentDiffers,
+  monthlyRows,
   simulationProducts,
   simulationSchedule,
   type ScheduleRow,
@@ -303,23 +304,25 @@ describe("the simulation", () => {
     );
     expect(status()).toBe("Calculando…");
     expect(simulator().getAttribute("aria-busy")).toBe("true");
-    await act(async () => answer.resolve(schedule(loans()[3])));
+    // The schedule of what was asked for: 5,000.50 in 12 payments, with 1 % a month on the balance.
+    await act(async () => answer.resolve(schedule(loans()[3], monthlyRows(5000.5, 12))));
     expect(status()).toBe("");
     const heading = screen.getByText("Tu simulación");
     expect(document.activeElement).toBe(heading);
-    expect(said(result(), "Monto del crédito")).toBe("3,000.00 MXN");
-    expect(said(result(), "Cada pago")).toBe("1,010.00 MXN");
-    expect(said(result(), "Número de pagos")).toBe("3");
+    expect(said(result(), "Monto del crédito")).toBe("5,000.50 MXN");
+    expect(said(result(), "Cada pago")).toBe("Primer pago 466.01 MXN, último pago 428.75 MXN");
+    expect(said(result(), "Número de pagos")).toBe("12");
     expect(said(result(), "Tasa")).toBe("18% anual");
     expect(said(result(), "Frecuencia de pago")).toBe("Mensual");
-    expect(said(result(), "Interés total")).toBe("30.00 MXN");
-    expect(said(result(), "Total a pagar")).toBe("3,030.00 MXN");
+    expect(said(result(), "Interés total")).toBe("325.56 MXN");
+    expect(said(result(), "Total a pagar")).toBe("5,326.06 MXN");
     expect(said(result(), "Cargos")).toBeUndefined();
     expect(said(result(), "Enganche")).toBeUndefined();
+    expect(result()!.querySelectorAll("tbody tr")).toHaveLength(12);
     const dates = [...result()!.querySelectorAll("dl time")].map((time) =>
       time.getAttribute("dateTime"),
     );
-    expect(dates).toEqual(["2027-01-02", "2027-03-02"]);
+    expect(dates).toEqual(["2027-01-02", "2027-12-02"]);
     expect(result()!.querySelector(".loan-simulator-note")!.textContent).toContain(
       "como si el crédito se entregara hoy (",
     );
@@ -469,7 +472,7 @@ describe("the simulation", () => {
     await waitFor(() => expect(options()).toHaveLength(5));
     choose(21);
     simulate();
-    const text = "Este crédito ya no está disponible. Actualizamos la lista.";
+    const text = "Este crédito ya no está disponible.";
     await waitFor(() => expect(alertText()).toBe(text));
     expect(client.products).toHaveBeenCalledTimes(2);
     expect(picker().value).toBe("");
@@ -477,6 +480,29 @@ describe("the simulation", () => {
     expect(amount()).toBeNull();
     await waitFor(() => expect(status()).toBe(""));
     expect(alertText()).toBe(text);
+  });
+  it("sends nothing while the list is read again, and shows no loan the new list no longer has", async () => {
+    const again = deferred<SimulationProduct[]>();
+    const { client } = setup(undefined, fail("missing"));
+    await waitFor(() => expect(options()).toHaveLength(5));
+    client.products.mockImplementationOnce(() => again.promise);
+    choose(21);
+    simulate();
+    await waitFor(() => expect(alertText()).toBe("Este crédito ya no está disponible."));
+    expect(status()).toBe("Consultando los créditos…");
+    const button = screen.getByText("Simular") as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    // Another loan, chosen meanwhile, with an amount under its minimum, sent with Enter.
+    choose(23);
+    type(amount(), "100");
+    fireEvent.submit(picker().closest("form")!);
+    expect(client.calculate).toHaveBeenCalledOnce();
+    expect(alertText()).toBeUndefined();
+    // The new list no longer has it: no loan is chosen, and the picker says so.
+    await act(async () => again.resolve(loans().filter((loan) => loan.id !== 23)));
+    expect(button.disabled).toBe(false);
+    expect(picker().selectedOptions[0]?.text).toBe("Elige un crédito");
+    expect(amount()).toBeNull();
   });
   it("explains a calculation that failed in plain words", async () => {
     for (const [answer, text] of [

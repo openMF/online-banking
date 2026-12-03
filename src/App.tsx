@@ -220,7 +220,10 @@ export default function App() {
   const [simulator, setSimulator] = useState(false);
   const [simulationClient] = useState(() => createLoanSimulationClient());
 
+  // Read again each time another product is shown until it works: a configuration that could not
+  // be reached is forgotten by the loader, while a missing one is kept and costs no request.
   useEffect(() => {
+    if (simulator) return;
     let active = true;
     void getSelfServiceConfig().then(
       () => {
@@ -231,7 +234,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [product, simulator]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 16);

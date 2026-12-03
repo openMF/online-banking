@@ -11,6 +11,7 @@ import {
 } from "./simulation";
 import {
   equalPayments,
+  monthlyRows,
   simulationCurrency,
   simulationProduct,
   simulationProducts,
@@ -316,23 +317,51 @@ describe("calculateLoanSchedule adapter", () => {
     expect(simulation.installments[0]).toMatchObject({ fees: 25, total: 1025 });
     expect(simulation.totals).toMatchObject({ fees: 25, repayment: 1025 });
   });
-  it("reads fees, penalties and amounts Fineract leaves out as zero", () => {
+  it("reads fees, penalties and interest Fineract leaves out as zero", () => {
     const data = simulationSchedule();
     Object.assign(data, { totalFeeChargesCharged: null, totalPenaltyChargesCharged: undefined });
-    Object.assign(data.periods[1], {
+    // The last payment has no interest.
+    Object.assign(data.periods[3], {
       feeChargesDue: null,
       penaltyChargesDue: undefined,
       interestDue: null,
-      principalLoanBalanceOutstanding: null,
     });
     const simulation = parseSimulation(data, monthly);
     expect(simulation.totals).toMatchObject({ fees: 0, penalties: 0 });
-    expect(simulation.installments[0]).toMatchObject({
-      fees: 0,
-      penalties: 0,
-      interest: 0,
-      balance: 0,
-    });
+    expect(simulation.installments[2]).toMatchObject({ fees: 0, penalties: 0, interest: 0 });
+  });
+  it("takes amounts as equal within half the smallest unit of the currency", () => {
+    // Cents that do not add up exactly in binary.
+    expect(
+      parseSimulation(simulationSchedule(monthlyRows(5000.5, 12)), monthly).installments,
+    ).toHaveLength(12);
+    const data = simulationSchedule();
+    Object.assign(data.periods[1], { totalDueForPeriod: 1010.004 });
+    expect(parseSimulation(data, monthly).installments[0].total).toBe(1010.004);
+  });
+  it("refuses a schedule for another amount or number of payments than the ones asked", () => {
+    const asked = (principal: number, repayments: number) => () =>
+      parseSimulation(simulationSchedule(), monthly, { principal, repayments });
+    expect(asked(3000, 3)()).toHaveProperty("installments");
+    expect(asked(3000.004, 3)()).toHaveProperty("installments");
+    for (const [principal, repayments] of [
+      [3000.01, 3],
+      [2999.99, 3],
+      [12000, 3],
+      [3000, 4],
+      [3000, 2],
+    ])
+      expect(asked(principal, repayments), `${principal} ${repayments}`).toThrow(
+        new SimulationError("malformed"),
+      );
+    // A down payment is not one of the payments asked for.
+    const down = simulationSchedule(equalPayments, simulationCurrency(), { downPayment: 9000 });
+    expect(
+      parseSimulation(down, monthly, { principal: 12000, repayments: 3 }).installments,
+    ).toHaveLength(4);
+    expect(() => parseSimulation(down, monthly, { principal: 12000, repayments: 4 })).toThrow(
+      new SimulationError("malformed"),
+    );
   });
   it("refuses a whole answer it cannot verify instead of guessing", () => {
     type Schedule = ReturnType<typeof simulationSchedule>;
@@ -366,6 +395,19 @@ describe("calculateLoanSchedule adapter", () => {
       ["interest as text", (s) => (row(s, 1).interestDue = "20")],
       ["no payment", (s) => (row(s, 1).totalDueForPeriod = null)],
       ["NaN balance", (s) => (row(s, 1).principalLoanBalanceOutstanding = Number.NaN)],
+      // A missing balance is not nothing left to pay.
+      ["no balance", (s) => (row(s, 1).principalLoanBalanceOutstanding = null)],
+      // Not even on the last payment, where it would be zero: Fineract sends a zero as 0.
+      ["no last balance", (s) => (row(s, 3).principalLoanBalanceOutstanding = null)],
+      ["a total that is not its parts", (s) => (row(s, 1).totalDueForPeriod = 10)],
+      ["fees left out of the total", (s) => (row(s, 1).feeChargesDue = 5)],
+      ["penalties left out of the total", (s) => (row(s, 1).penaltyChargesDue = 5)],
+      ["interest left out of the total", (s) => (row(s, 3).interestDue = 5)],
+      [
+        "a balance that does not go down by the principal",
+        (s) => (row(s, 1).principalLoanBalanceOutstanding = 2000),
+      ],
+      ["a balance a cent off", (s) => (row(s, 2).principalLoanBalanceOutstanding = 1010.01)],
       ["no total", (s) => Object.assign(s, { totalRepaymentExpected: undefined })],
       ["no interest", (s) => Object.assign(s, { totalInterestCharged: null })],
       ["no principal", (s) => Object.assign(s, { totalPrincipalExpected: undefined })],
@@ -442,6 +484,18 @@ describe("simulation client", () => {
   it("refuses a schedule in another currency than the loan's", async () => {
     const { client } = setup(json(simulationSchedule(equalPayments, simulationCurrency("USD"))));
     expect(await failed(client.calculate(monthly, input))).toEqual({ code: "malformed" });
+  });
+  it("refuses a schedule for other values than the ones it asked for", async () => {
+    // The answer is for 3,000 in 3 payments.
+    for (const asked of [
+      { principal: 6000, repayments: 3 },
+      { principal: 3000, repayments: 6 },
+    ]) {
+      const { client } = setup(json(simulationSchedule()));
+      expect(await failed(client.calculate(monthly, asked)), JSON.stringify(asked)).toEqual({
+        code: "malformed",
+      });
+    }
   });
   it("sends nothing for values that are not ones", async () => {
     const { transport, client } = setup();

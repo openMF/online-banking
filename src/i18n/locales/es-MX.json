@@ -1071,7 +1071,7 @@
     "El banco no aceptó estos datos. Revisa el monto y el número de pagos.": "El banco no aceptó estos datos. Revisa el monto y el número de pagos.",
     "No pudimos consultar los créditos. Intenta de nuevo.": "No pudimos consultar los créditos. Intenta de nuevo.",
     "No pudimos calcular la simulación. Intenta de nuevo.": "No pudimos calcular la simulación. Intenta de nuevo.",
-    "Este crédito ya no está disponible. Actualizamos la lista.": "Este crédito ya no está disponible. Actualizamos la lista.",
+    "Este crédito ya no está disponible.": "Este crédito ya no está disponible.",
     "Mostrar más movimientos": "Mostrar más movimientos",
     "Saldo {amount}": "Saldo {amount}",
     "Consultando el movimiento…": "Consultando el movimiento…",

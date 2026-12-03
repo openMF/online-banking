@@ -1071,7 +1071,7 @@
     "El banco no aceptó estos datos. Revisa el monto y el número de pagos.": "The bank did not accept these values. Check the amount and the number of repayments.",
     "No pudimos consultar los créditos. Intenta de nuevo.": "We could not load the loans. Try again.",
     "No pudimos calcular la simulación. Intenta de nuevo.": "We could not calculate the simulation. Try again.",
-    "Este crédito ya no está disponible. Actualizamos la lista.": "This loan is no longer available. We have updated the list.",
+    "Este crédito ya no está disponible.": "This loan is no longer available.",
     "Mostrar más movimientos": "Show more transactions",
     "Saldo {amount}": "Balance {amount}",
     "Consultando el movimiento…": "Retrieving the transaction…",
