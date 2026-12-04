@@ -1309,3 +1309,31 @@ body:has(dialog[open]) .network-status-region:not(.in-dialog) {
 .loan-schedule td:nth-child(2) {
   text-align: left;
 }
+
+/* The loans of the customer (US-E05-01): their amounts, the balance and the next payment. */
+.loan-item-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.account-status-alert {
+  color: #ad252d;
+  border-color: #e7b9b9;
+  background: #fff2ee;
+}
+.loan-item-amounts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  margin: 0;
+}
+.loan-item-amounts dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+.loan-item-amounts dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}

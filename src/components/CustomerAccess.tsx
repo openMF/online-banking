@@ -30,6 +30,8 @@ import { SavingsAccounts } from "./SavingsAccounts";
 import { SavingsAccountDetails } from "./SavingsAccountDetails";
 import { createAccountsClient, type SavingsSummary } from "../lib/accounts/client";
 import { createSavingsDetailsClient } from "../lib/accounts/details";
+import { createLoanAccountsClient } from "../lib/accounts/loans";
+import { LoanAccounts } from "./LoanAccounts";
 import { SavingsApplication } from "./SavingsApplication";
 import { createSavingsClient } from "../lib/savings/client";
 import { SurveyParticipation } from "./SurveyParticipation";
@@ -279,6 +281,7 @@ export function CustomerHome({
 
   const [accountsClient] = useState(() => createAccountsClient(session));
   const [detailsClient] = useState(() => createSavingsDetailsClient(session));
+  const [loanAccountsClient] = useState(() => createLoanAccountsClient(session));
   const [savingsAccount, setSavingsAccount] = useState<SavingsSummary>();
   const [savingsReturn, setSavingsReturn] = useState<number>();
 
@@ -567,6 +570,15 @@ export function CustomerHome({
             onOpen={setSavingsAccount}
             focusAccount={savingsReturn}
             onFocused={() => setSavingsReturn(undefined)}
+          />
+
+          <LoanAccounts
+            client={loanAccountsClient}
+            onExpired={() => {
+              if (ended.current) return;
+              ended.current = true;
+              onEnd(true, session.logout());
+            }}
           />
 
           <div className="customer-transfer-actions">

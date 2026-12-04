@@ -31,6 +31,8 @@ async function configure(page: Page, options: Partial<State> = {}): Promise<Stat
     if (linked) {
       expect(request.method()).toBe("GET");
       expect(state.clients).toContain(Number(linked[1]));
+      // The loans list (MX-470) reads the same path for the loans alone: none here.
+      if (url.searchParams.get("fields") === "loanAccounts") return fulfill(route, {});
       state.reads.push({ url, headers: request.headers() });
       if (state.status)
         return fulfill(route, { developerMessage: "SECRET_INTERNAL_STACK" }, state.status);

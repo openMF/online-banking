@@ -1,5 +1,5 @@
 import { StrictMode, useState } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CustomerAccess, CustomerHome, CustomerLogin } from "./CustomerAccess";
@@ -348,8 +348,14 @@ function linked() {
   }));
   return { ...verified, identity: { ...verified.identity, clients: [clientId] } };
 }
+/** The reads of the savings list: the loans list (MX-470) reads the same path for its loans. */
 const accountReads = (verified: CustomerSession) =>
-  vi.mocked(verified.request).mock.calls.filter(([resource]) => resource.endsWith("/accounts"));
+  vi
+    .mocked(verified.request)
+    .mock.calls.filter(
+      ([resource, options]) =>
+        resource.endsWith("/accounts") && options.query?.fields === "savingsAccounts",
+    );
 
 it("lists the linked client's savings accounts on the home, above its actions", async () => {
   const verified = linked();
@@ -372,6 +378,25 @@ it("lists the linked client's savings accounts on the home, above its actions", 
       expect.objectContaining({ method: "GET", query: { fields: "savingsAccounts" } }),
     ],
   ]);
+});
+
+it("lists the linked client's loans below its savings accounts, from their own read", async () => {
+  const verified = linked();
+  render(
+    <I18nProvider>
+      <CustomerHome session={verified} onEnd={vi.fn()} />
+    </I18nProvider>,
+  );
+  const loans = await screen.findByTestId("loan-accounts");
+  await within(loans).findByText("Aún no tienes préstamos.");
+  expect(
+    screen.getByTestId("savings-accounts").compareDocumentPosition(loans) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(vi.mocked(verified.request)).toHaveBeenCalledWith(
+    `clients/${clientId}/accounts`,
+    expect.objectContaining({ method: "GET", query: { fields: "loanAccounts" } }),
+  );
 });
 
 it("hides the list while a screen is open and reads the balances again when it closes", async () => {

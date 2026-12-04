@@ -53,16 +53,24 @@ test("real login uses runtime endpoint and tenant, isolates demo data and clears
   await expect(page.getByRole("heading", { name: "Acceso verificado", exact: true })).toBeVisible();
   // The answer here has no savings list: the home says so instead of showing demo accounts.
   await expect(page.getByText("Aún no tienes cuentas de ahorro.", { exact: true })).toBeVisible();
-  // Besides the login, only the savings accounts of the linked client are read (MX-466). The dev
-  // server runs effects twice (React StrictMode), so that read can be sent once more and cancelled.
+  await expect(page.getByText("Aún no tienes préstamos.", { exact: true })).toBeVisible();
+  // Besides the login, only the savings accounts (MX-466) and the loans (MX-470) of the linked
+  // client are read. The dev server runs effects twice (React StrictMode), so each read can be
+  // sent once more and cancelled.
   const reads = requests.slice(1);
-  expect(reads.length).toBeGreaterThanOrEqual(1);
-  expect(reads.length).toBeLessThanOrEqual(2);
-  for (const read of reads)
-    expect(read).toMatchObject({
-      url: `${baseUrl}/clients/9001/accounts?fields=savingsAccounts`,
-      headers: { "fineract-platform-tenantid": "mx452-synthetic", authorization: `Basic ${key}` },
-    });
+  for (const list of ["savingsAccounts", "loanAccounts"]) {
+    const url = `${baseUrl}/clients/9001/accounts?fields=${list}`;
+    const sent = reads.filter((read) => read.url === url);
+    expect(sent.length, list).toBeGreaterThanOrEqual(1);
+    expect(sent.length, list).toBeLessThanOrEqual(2);
+    for (const read of sent)
+      expect(read).toMatchObject({
+        headers: { "fineract-platform-tenantid": "mx452-synthetic", authorization: `Basic ${key}` },
+      });
+  }
+  expect(reads.every((read) => read.url.startsWith(`${baseUrl}/clients/9001/accounts?`))).toBe(
+    true,
+  );
   expect(requests[0]).toMatchObject({
     url: `${baseUrl}/authentication`,
     headers: {
@@ -92,6 +100,8 @@ test("real login uses runtime endpoint and tenant, isolates demo data and clears
   ).toEqual([]);
   await page.screenshot({ path: "artifacts/mx452-customer-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
+  // Below the savings and the loans (MX-470) on a phone: reached by scrolling.
+  await page.getByRole("button", { name: "Cerrar sesión", exact: true }).scrollIntoViewIfNeeded();
   await expect(page.getByRole("button", { name: "Cerrar sesión", exact: true })).toBeInViewport();
   await page.screenshot({ path: "artifacts/mx452-customer-mobile.png" });
   await page.getByRole("button", { name: "Cerrar sesión", exact: true }).click();

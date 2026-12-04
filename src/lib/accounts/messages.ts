@@ -31,3 +31,21 @@ export const savingsStatusLabels: Record<number, string> = {
   700: "Cerrada anticipadamente",
   800: "Vencida",
 };
+export const loansMessages: Record<AccountsFailure, string> = {
+  ...accountsMessages,
+  unavailable: "No pudimos consultar tus préstamos. Intenta la consulta de nuevo.",
+};
+// A loan (préstamo) is masculine, an application (solicitud) feminine.
+export const loanStatusLabels: Record<number, string> = {
+  100: "Pendiente de aprobación",
+  200: "Aprobado",
+  300: "Activo",
+  303: "Transferencia en curso",
+  304: "Transferencia en espera",
+  400: "Retirada por el solicitante",
+  500: "Rechazado",
+  600: "Liquidado",
+  601: "Castigado",
+  602: "Reestructurado",
+  700: "Pagado de más",
+};
