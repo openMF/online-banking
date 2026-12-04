@@ -5,6 +5,7 @@ import { details, movements } from "./fixtures/savingsDetails";
 import { savingsCharges } from "./fixtures/savingsCharges";
 import { clientId, login, productId, template } from "./fixtures/savings";
 import { scheduleFor, simulationProducts } from "./fixtures/loanSimulation";
+import { loanAccounts, loanDelinquency } from "./fixtures/loanAccounts";
 
 // MX-492 (US-E12-06): the whole app, screen by screen, at three widths. It FAILS on:
 //   - any WCAG 2.1 A / AA violation found by axe (after the animations have settled),
@@ -548,6 +549,15 @@ async function customerBackend(page: Page) {
           },
         ],
       });
+    // The loans list (MX-470) reads the same path for its loans, and each active loan for its next
+    // payment: the home is checked with both.
+    if (
+      path.startsWith(`clients/${clientId}/accounts`) &&
+      url.searchParams.get("fields") === "loanAccounts"
+    )
+      return fulfill(route, loanAccounts());
+    const loan = /^loans\/(\d+)$/.exec(path);
+    if (loan) return fulfill(route, loanDelinquency(Number(loan[1])));
     if (path.startsWith(`clients/${clientId}/accounts`))
       return fulfill(route, accounts());
     if (path === "savingsaccounts/42") return fulfill(route, details());
