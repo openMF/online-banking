@@ -30,7 +30,7 @@ export interface NextPayment {
 }
 
 // The code Fineract pairs with each status id (LoanStatus).
-const statusCodes: Record<number, string> = {
+export const loanStatusCodes: Record<number, string> = {
   100: "submitted.and.pending.approval",
   200: "approved",
   300: "active",
@@ -46,7 +46,7 @@ const statusCodes: Record<number, string> = {
 /** Disbursed and still running: these have a next payment. */
 export const activeLoan = new Set([300, 303, 304]);
 // Disbursed at some point, so they have a balance, even a zero one.
-const disbursed = new Set([300, 303, 304, 600, 601, 602, 700]);
+export const disbursedLoan = new Set([300, 303, 304, 600, 601, 602, 700]);
 // Active first, then applications, then finished loans, then refused applications.
 const statusRank: Record<number, number> = {
   300: 0,
@@ -75,7 +75,7 @@ export function parseLoanAccount(data: unknown): LoanSummary {
   if (!record(status) || !positiveId(status.id) || !text(status.code) || !text(status.value))
     return malformed();
   // The id decides the label, the order and the balance: it must agree with its code.
-  const known = statusCodes[status.id];
+  const known = loanStatusCodes[status.id];
   if (known && status.code !== `loanStatusType.${known}`) return malformed();
   const currency = data.currency;
   if (
@@ -97,7 +97,7 @@ export function parseLoanAccount(data: unknown): LoanSummary {
     principal: owed(data.originalLoan),
     inArrears: data.inArrears === true,
   };
-  if (disbursed.has(status.id)) loan.outstanding = owed(data.loanBalance);
+  if (disbursedLoan.has(status.id)) loan.outstanding = owed(data.loanBalance);
   return loan;
 }
 

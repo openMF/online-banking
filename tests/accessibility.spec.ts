@@ -6,6 +6,7 @@ import { savingsCharges } from "./fixtures/savingsCharges";
 import { clientId, login, productId, template } from "./fixtures/savings";
 import { scheduleFor, simulationProducts } from "./fixtures/loanSimulation";
 import { loanAccounts, loanDelinquency } from "./fixtures/loanAccounts";
+import { loanDetails } from "./fixtures/loanDetails";
 
 // MX-492 (US-E12-06): the whole app, screen by screen, at three widths. It FAILS on:
 //   - any WCAG 2.1 A / AA violation found by axe (after the animations have settled),
@@ -557,6 +558,9 @@ async function customerBackend(page: Page) {
     )
       return fulfill(route, loanAccounts());
     const loan = /^loans\/(\d+)$/.exec(path);
+    // One loan's details (MX-471) ask for its schedule and transactions.
+    if (loan && url.searchParams.has("associations"))
+      return fulfill(route, loanDetails(Number(loan[1])));
     if (loan) return fulfill(route, loanDelinquency(Number(loan[1])));
     if (path.startsWith(`clients/${clientId}/accounts`))
       return fulfill(route, accounts());
@@ -633,6 +637,20 @@ const customerScreens: Screen[] = [
       // With a movement open, so its details are checked as well.
       await p.getByRole("button", { name: /^Retiro/ }).click();
       await p.getByText("SYN-103", { exact: true }).waitFor();
+    },
+    keyboard: true,
+  },
+  {
+    name: "customer: loan details",
+    open: async (p) => {
+      await customerSignIn(p);
+      await p
+        .getByRole("button", {
+          name: "Ver detalles de Synthetic Late Loan, préstamo 000000063",
+          exact: true,
+        })
+        .click();
+      await p.getByTestId("loan-transaction-102").waitFor();
     },
     keyboard: true,
   },

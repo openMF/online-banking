@@ -2,14 +2,18 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { accounts } from "./fixtures/accounts";
 import { loanAccounts, loanDelinquency } from "./fixtures/loanAccounts";
+import { loanDetails, loanToday } from "./fixtures/loanDetails";
 import { login } from "./fixtures/savings";
 
-// US-E05-01 (MX-470): the loans of the signed-in customer on the home, against a faked backend.
+// US-E05-01 (MX-470): the loans of the signed-in customer on the home, and US-E05-02 (MX-471):
+// the details of one of them, against a faked backend.
 const baseUrl = "https://mx470-bank.invalid/fineract-provider/api/v1/self";
 type Seen = { url: URL; headers: Record<string, string> };
 type State = {
   loanLists: Seen[];
   loanReads: Seen[];
+  /** The reads of one loan's details (MX-471). */
+  detailReads: Seen[];
   /** While set, the loan list is answered with this status. */
   listStatus?: number;
   /** While set, the next payment of this loan is answered with a 500. */
@@ -17,7 +21,7 @@ type State = {
 };
 
 async function configure(page: Page, options: Partial<State> = {}): Promise<State> {
-  const state: State = { loanLists: [], loanReads: [], ...options };
+  const state: State = { loanLists: [], loanReads: [], detailReads: [], ...options };
   const fulfill = (route: Route, data: unknown, status = 200) =>
     route.fulfill({ status, contentType: "application/json", body: JSON.stringify(data) });
   await page.route("**/runtime-config.json", (route) =>
@@ -37,6 +41,11 @@ async function configure(page: Page, options: Partial<State> = {}): Promise<Stat
       return fulfill(route, loanAccounts());
     }
     const loan = /^loans\/(\d+)$/.exec(path);
+    // The details of one loan (MX-471): its schedule and transactions.
+    if (loan && url.searchParams.has("associations")) {
+      state.detailReads.push({ url, headers: request.headers() });
+      return fulfill(route, loanDetails(Number(loan[1])));
+    }
     if (loan) {
       expect(request.method()).toBe("GET");
       state.loanReads.push({ url, headers: request.headers() });
@@ -155,4 +164,47 @@ test("is fully translated into English and fits a phone", async ({ page }) => {
     ).toEqual([]);
     await section(page).screenshot({ path: `artifacts/mx470-loans-${name}.png` });
   }
+});
+
+test("opens a loan with its schedule and transactions, and comes back to its row", async ({
+  page,
+}) => {
+  const state = await configure(page);
+  // The day the fixture is read on: one payment paid, one overdue, one still to come.
+  await page.clock.setFixedTime(new Date(`${loanToday}T12:00:00`));
+  await signIn(page);
+  const open = page.getByRole("button", {
+    name: "Ver detalles de Synthetic Late Loan, préstamo 000000063",
+  });
+  await open.click();
+  const details = page.getByTestId("loan-details");
+  await expect(
+    details.getByRole("heading", { level: 2, name: "Synthetic Late Loan" }),
+  ).toBeFocused();
+  await expect(section(page)).toHaveCount(0);
+  await expect(details.locator("tbody tr")).toHaveText([
+    "12 oct 20264,000.00120.000.004,120.008,000.00Pagado",
+    "22 nov 20264,000.0080.0025.004,105.004,000.00Vencido",
+    "315 dic 20264,000.0040.000.004,040.000.00Pendiente",
+  ]);
+  await expect(details.getByTestId("loan-transaction-102")).toContainText("Pago4,120.00 MXN");
+  expect(state.detailReads.length).toBeGreaterThanOrEqual(1);
+  for (const read of state.detailReads) {
+    expect(read.url.searchParams.get("associations")).toBe("repaymentSchedule,transactions");
+    expect(read.headers.authorization).toBe(`Basic ${login.base64EncodedAuthenticationKey}`);
+  }
+  expect(
+    (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze())
+      .violations,
+  ).toEqual([]);
+  await page.setViewportSize({ width: 390, height: 2400 });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+  ).toBeLessThanOrEqual(1);
+  await details.screenshot({ path: "artifacts/mx471-loan-mobile.png" });
+  await page.setViewportSize({ width: 1440, height: 2400 });
+  await details.screenshot({ path: "artifacts/mx471-loan-desktop.png" });
+  await details.getByRole("button", { name: "Volver a mi sesión" }).click();
+  await expect(page.getByTestId("loan-details")).toHaveCount(0);
+  await expect(open).toBeFocused();
 });

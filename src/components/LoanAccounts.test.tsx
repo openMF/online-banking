@@ -189,3 +189,92 @@ it("speaks English when switched", async () => {
   expect(said(62, "Requested principal")).toBe("5,000.00 MXN");
   expect(within(row(61)).getByText("Paid off")).toBeTruthy();
 });
+
+describe("opening a loan", () => {
+  it("opens a loan from its row, and gives the focus back to that row", async () => {
+    const opened = vi.fn();
+    const focused = vi.fn();
+    const client = {
+      listLoans: vi.fn(async () => groups()),
+      nextPayment: vi.fn(async (id: number) => next(id)),
+    };
+    const view = (focusLoan?: number) => (
+      <I18nProvider>
+        <LoanAccounts
+          client={client}
+          onExpired={vi.fn()}
+          onOpen={opened}
+          focusLoan={focusLoan}
+          onFocused={focused}
+        />
+      </I18nProvider>
+    );
+    const { unmount } = render(view());
+    const open = await screen.findByRole("button", {
+      name: "Ver detalles de Synthetic Late Loan, préstamo 000000063",
+    });
+    fireEvent.click(open);
+    expect(opened).toHaveBeenCalledWith(expect.objectContaining({ id: 63 }));
+    expect(focused).not.toHaveBeenCalled();
+    // Back from the loan: the list is read again and the row gets the focus.
+    unmount();
+    render(view(63));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", {
+          name: "Ver detalles de Synthetic Late Loan, préstamo 000000063",
+        }),
+      ),
+    );
+    expect(focused).toHaveBeenCalledOnce();
+  });
+  it("gives the focus to the list when the loan is no longer in it", async () => {
+    render(
+      <I18nProvider>
+        <LoanAccounts
+          client={{
+            listLoans: vi.fn(async () => groups()),
+            nextPayment: vi.fn(async () => undefined),
+          }}
+          onExpired={vi.fn()}
+          onOpen={vi.fn()}
+          focusLoan={999}
+          onFocused={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Mis préstamos" })),
+    );
+  });
+});
+
+it("keeps the loan to come back to while the list fails, and focuses it once it is read", async () => {
+  const focused = vi.fn();
+  const client = {
+    listLoans: vi.fn<LoanAccountsClient["listLoans"]>(async () => {
+      throw new AccountsError("unavailable");
+    }),
+    nextPayment: vi.fn(async (id: number) => next(id)),
+  };
+  render(
+    <I18nProvider>
+      <LoanAccounts
+        client={client}
+        onExpired={vi.fn()}
+        onOpen={vi.fn()}
+        focusLoan={63}
+        onFocused={focused}
+      />
+    </I18nProvider>,
+  );
+  await screen.findByText("No pudimos consultar tus préstamos. Intenta la consulta de nuevo.");
+  expect(focused).not.toHaveBeenCalled();
+  client.listLoans.mockImplementation(async () => groups());
+  fireEvent.click(screen.getByText("Reintentar"));
+  const row = await screen.findByRole("button", {
+    name: "Ver detalles de Synthetic Late Loan, préstamo 000000063",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(row));
+  expect(focused).toHaveBeenCalledOnce();
+});

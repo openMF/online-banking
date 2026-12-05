@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { translate, translateWith, useI18n } from "../i18n";
+import { translateWith, useI18n } from "../i18n";
 import { formatDay, money } from "../lib/accounts/format";
 import {
   checkSimulationInput,
@@ -8,13 +8,12 @@ import {
   type InputProblem,
   type Limits,
   type LoanSimulationClient,
-  type Period,
-  type RatePeriod,
   type Simulation,
   type SimulationFailure,
   type SimulationField,
   type SimulationProduct,
 } from "../lib/loans/simulation";
+import { frequencyText, rateText } from "../lib/loans/terms";
 import { formatAmount } from "../lib/transfers";
 import { Brand } from "./ui";
 
@@ -43,22 +42,6 @@ const calculationMessages: Record<SimulationFailure, string> = {
   malformed,
   cancelled: calculationUnavailable,
 };
-// How often the payments come: every period, or every few. The placeholder names match the keys
-// the savings charges already use.
-const frequencies: Record<Period, { one: string; many: string; name: string }> = {
-  day: { one: "Diaria", many: "Cada {days} días", name: "days" },
-  week: { one: "Semanal", many: "Cada {weeks} semanas", name: "weeks" },
-  month: { one: "Mensual", many: "Cada {months} meses", name: "months" },
-  year: { one: "Anual", many: "Cada {years} años", name: "years" },
-};
-const rates: Record<RatePeriod, string> = {
-  day: "{rate}% diario",
-  week: "{rate}% semanal",
-  month: "{rate}% mensual",
-  year: "{rate}% anual",
-  term: "{rate}% por todo el plazo",
-};
-
 type Problem =
   | InputProblem
   | { field: "product"; kind: "empty" }
@@ -71,10 +54,7 @@ const fixed = (limits: Limits) => limits.min !== undefined && limits.min === lim
 const plain = (value: number, currency: Simulation["currency"]) =>
   formatAmount(value.toFixed(currency.decimalPlaces), currency.decimalPlaces);
 
-function frequencyOf(product: SimulationProduct) {
-  const { one, many, name } = frequencies[product.frequency];
-  return product.every === 1 ? translate(one) : translateWith(many, { [name]: product.every });
-}
+const frequencyOf = (product: SimulationProduct) => frequencyText(product.every, product.frequency);
 function limitsOf(limits: Limits, show: (value: number) => string | number) {
   const { min, max } = limits;
   if (min !== undefined && max !== undefined)
@@ -277,16 +257,7 @@ export function LoanSimulator({
   const describedBy = (field: Problem["field"], hint?: string) =>
     [hint, problem?.field === field ? ids.error : undefined].filter(Boolean).join(" ") || undefined;
   const invalid = (field: Problem["field"]) => (problem?.field === field ? true : undefined);
-  const number = (value: number) =>
-    new Intl.NumberFormat(locale, { maximumFractionDigits: 4 }).format(value);
-  function rateOf(rate: SimulationProduct["rate"]) {
-    if (rate.perPeriod === 0) return t("Sin interés");
-    const text = translateWith(rates[rate.per], { rate: number(rate.perPeriod) });
-    // A rate per day, week or month also reads as a yearly one.
-    return rate.per !== "year" && rate.per !== "term" && rate.annual
-      ? `${text} ${translateWith("(equivale a {annual}% anual)", { annual: number(rate.annual) })}`
-      : text;
-  }
+  const rateOf = (rate: SimulationProduct["rate"]) => rateText(rate, locale);
   const day = (value: string) => <time dateTime={value}>{formatDay(value, locale)}</time>;
 
   const terms = (current: SimulationProduct) => (

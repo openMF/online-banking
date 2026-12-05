@@ -18,11 +18,21 @@ type Next = { payment?: NextPayment } | "failed";
 export function LoanAccounts({
   client,
   onExpired,
+  onOpen,
+  focusLoan,
+  onFocused,
 }: {
   client: LoanAccountsClient;
   onExpired: () => void;
+  /** Opens the details of a loan (US-E05-02). */
+  onOpen?: (loan: LoanSummary) => void;
+  /** The loan the customer comes back from: its row gets the focus once the list is read. */
+  focusLoan?: number;
+  onFocused?: () => void;
 }) {
   const { t, locale } = useI18n();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const opens = useRef(new Map<number, HTMLButtonElement>());
   const [groups, setGroups] = useState<ClientLoans[]>();
   const [error, setError] = useState<AccountsError>();
   const [attempt, setAttempt] = useState(0);
@@ -68,6 +78,15 @@ export function LoanAccounts({
     );
     return () => controller.abort();
   }, [client, attempt]);
+  useEffect(() => {
+    // Only a list that was read says whether the loan is still there: after a failure, the
+    // target waits for "Reintentar".
+    if (!groups || focusLoan == null) return;
+    // Unless the customer has already moved on while the list was read.
+    if (!document.activeElement || document.activeElement === document.body)
+      (opens.current.get(focusLoan) ?? heading.current)?.focus();
+    onFocused?.();
+  }, [groups, focusLoan, onFocused]);
 
   const status = (loan: LoanSummary) =>
     loanStatusLabels[loan.status.id] ? t(loanStatusLabels[loan.status.id]) : loan.status.value;
@@ -89,7 +108,25 @@ export function LoanAccounts({
     return (
       <li className="account-item" key={loan.id} data-testid={`loan-account-${loan.id}`}>
         <div className="account-item-heading">
-          <strong>{loan.productName ?? t("Préstamo")}</strong>
+          {onOpen ? (
+            <button
+              type="button"
+              className="account-item-open"
+              aria-label={translateWith("Ver detalles de {product}, préstamo {number}", {
+                product: loan.productName ?? t("Préstamo"),
+                number: loan.accountNo,
+              })}
+              ref={(node) => {
+                if (node) opens.current.set(loan.id, node);
+                else opens.current.delete(loan.id);
+              }}
+              onClick={() => onOpen(loan)}
+            >
+              {loan.productName ?? t("Préstamo")}
+            </button>
+          ) : (
+            <strong>{loan.productName ?? t("Préstamo")}</strong>
+          )}
           <span className="loan-item-badges">
             {loan.inArrears && (
               <span className="account-status account-status-alert">{t("En atraso")}</span>
@@ -127,7 +164,9 @@ export function LoanAccounts({
       aria-busy={loading}
       data-testid="loan-accounts"
     >
-      <h2 id="loan-accounts-heading">{t("Mis préstamos")}</h2>
+      <h2 id="loan-accounts-heading" ref={heading} tabIndex={-1}>
+        {t("Mis préstamos")}
+      </h2>
       <p className="savings-accounts-status" role="status">
         {loading ? t("Consultando tus préstamos…") : ""}
       </p>
