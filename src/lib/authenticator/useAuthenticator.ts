@@ -23,6 +23,8 @@ export type AuthenticatorPhase =
   | "secret"
   /** The step-up of `MANAGE_AUTHENTICATOR` (pairing, new recovery codes, removal). */
   | "verify"
+  /** Applying a verified management action (`codes` or `remove`). */
+  | "applying"
   /** The app is paired on the phone: the user types its first code. */
   | "code"
   /** The recovery codes are on screen, once. */
@@ -64,6 +66,8 @@ export type UseAuthenticator = {
   manage: (intent: "codes" | "remove") => void;
   /** Back out of whatever is open. */
   cancel: () => void;
+  /** Retry the failed post-verification management action using the existing grant when valid. */
+  retry: () => void;
   reload: () => void;
 };
 
@@ -197,47 +201,66 @@ export function useAuthenticator(
     setPhase("recovery");
   }, []);
 
+  const executeManagement = useCallback(() => {
+    const { intent: current, api: backend } = latest.current;
+    if (current === "pair") return;
+    void run(
+      async () => {
+        const grant = token.current ?? undefined;
+        if (current === "codes") {
+          const result = await backend.newRecoveryCodes(grant);
+          latest.current.onChanged?.();
+          if (!mounted.current) return;
+          setNotice("codes");
+          finishCodes(result.recoveryCodes);
+        } else {
+          await backend.remove(grant);
+          latest.current.onChanged?.();
+          if (!mounted.current) return;
+          token.current = null;
+          clearSecrets();
+          setNotice("removed");
+          load();
+        }
+      },
+      (code) => {
+        // The grant ran out or was refused: ask for the verification again.
+        if (code === "invalid" || code === "required") {
+          token.current = null;
+          setError(code);
+          askVerification();
+          return true;
+        }
+        // Removed elsewhere or reset by the institution: clear stale state and reload status.
+        if (code === "totp.not.enrolled") {
+          clearSecrets();
+          load();
+          return true;
+        }
+        if (code === "session.required") {
+          token.current = null;
+        }
+        return false;
+      },
+    );
+  }, [askVerification, clearSecrets, finishCodes, load, run]);
+
   const verified = useCallback(
     (grant: string | null) => {
+      if (working.current) return;
       token.current = grant;
       setError(null);
-      const { intent: current, api: backend } = latest.current;
+      const { intent: current } = latest.current;
       if (current === "pair") {
         setPhase("code");
         return;
       }
-      // New recovery codes or removal: the step-up was the last thing needed.
-      void run(
-        async () => {
-          if (current === "codes") {
-            const result = await backend.newRecoveryCodes(grant ?? undefined);
-            latest.current.onChanged?.();
-            if (!mounted.current) return;
-            setNotice("codes");
-            finishCodes(result.recoveryCodes);
-          } else {
-            await backend.remove(grant ?? undefined);
-            latest.current.onChanged?.();
-            if (!mounted.current) return;
-            token.current = null;
-            clearSecrets();
-            setNotice("removed");
-            load();
-          }
-        },
-        (code) => {
-          // The grant ran out or was refused: ask for the verification again.
-          if (code === "invalid" || code === "required") {
-            token.current = null;
-            setError(code);
-            askVerification();
-            return true;
-          }
-          return false;
-        },
-      );
+      // Leave `verify` before running the backend call so failures never trap the user behind
+      // StepUpPanel's completed screen.
+      setPhase("applying");
+      executeManagement();
     },
-    [askVerification, clearSecrets, finishCodes, load, run],
+    [executeManagement],
   );
 
   const submitCode = useCallback(
@@ -293,14 +316,22 @@ export function useAuthenticator(
     [askVerification],
   );
 
+  const retry = useCallback(() => {
+    if (working.current || latest.current.intent === "pair") return;
+    executeManagement();
+  }, [executeManagement]);
+
   const cancel = useCallback(() => {
-    const wasPairing =
-      latest.current.intent === "pair" && latest.current.status?.status !== "ACTIVE";
+    if (working.current) return;
+    const { intent: current, status: currentStatus, api: backend } = latest.current;
+    const wasPairing = current === "pair" && currentStatus?.status !== "ACTIVE";
     clearSecrets();
     setError(null);
+    setAttemptsRemaining(null);
+    setRetryAfterSeconds(null);
     // A pairing that was never confirmed is cancelled on the server too, so nothing stays pending.
     if (wasPairing) {
-      void latest.current.api
+      void backend
         .remove()
         .catch(() => undefined)
         .finally(() => {
@@ -308,8 +339,14 @@ export function useAuthenticator(
         });
       return;
     }
+    // Cancelling a management action leaves the active authenticator unchanged; return directly
+    // when status is already known so offline/error recovery never gets stuck reloading it.
+    if (current !== "pair" && currentStatus) {
+      resting(currentStatus);
+      return;
+    }
     load();
-  }, [clearSecrets, load]);
+  }, [clearSecrets, load, resting]);
 
   return {
     phase,
@@ -330,6 +367,7 @@ export function useAuthenticator(
     savedCodes,
     manage,
     cancel,
+    retry,
     reload: load,
   };
 }
