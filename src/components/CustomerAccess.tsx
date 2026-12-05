@@ -30,8 +30,10 @@ import { SavingsAccounts } from "./SavingsAccounts";
 import { SavingsAccountDetails } from "./SavingsAccountDetails";
 import { createAccountsClient, type SavingsSummary } from "../lib/accounts/client";
 import { createSavingsDetailsClient } from "../lib/accounts/details";
-import { createLoanAccountsClient } from "../lib/accounts/loans";
+import { createLoanAccountsClient, type LoanSummary } from "../lib/accounts/loans";
+import { createLoanDetailsClient } from "../lib/accounts/loanDetails";
 import { LoanAccounts } from "./LoanAccounts";
+import { LoanDetails } from "./LoanDetails";
 import { SavingsApplication } from "./SavingsApplication";
 import { createSavingsClient } from "../lib/savings/client";
 import { SurveyParticipation } from "./SurveyParticipation";
@@ -282,6 +284,9 @@ export function CustomerHome({
   const [accountsClient] = useState(() => createAccountsClient(session));
   const [detailsClient] = useState(() => createSavingsDetailsClient(session));
   const [loanAccountsClient] = useState(() => createLoanAccountsClient(session));
+  const [loanDetailsClient] = useState(() => createLoanDetailsClient(session));
+  const [loanAccount, setLoanAccount] = useState<LoanSummary>();
+  const [loanReturn, setLoanReturn] = useState<number>();
   const [savingsAccount, setSavingsAccount] = useState<SavingsSummary>();
   const [savingsReturn, setSavingsReturn] = useState<number>();
 
@@ -428,7 +433,20 @@ export function CustomerHome({
         </dl>
       </div>
 
-      {savingsAccount ? (
+      {loanAccount ? (
+        <LoanDetails
+          key={loanAccount.id}
+          client={loanDetailsClient}
+          charges={chargesClient}
+          guarantors={guarantorClient}
+          loan={loanAccount}
+          onExpired={handleExpired}
+          onClose={() => {
+            setLoanReturn(loanAccount.id);
+            setLoanAccount(undefined);
+          }}
+        />
+      ) : savingsAccount ? (
         <SavingsAccountDetails
           key={savingsAccount.id}
           client={detailsClient}
@@ -579,6 +597,9 @@ export function CustomerHome({
               ended.current = true;
               onEnd(true, session.logout());
             }}
+            onOpen={setLoanAccount}
+            focusLoan={loanReturn}
+            onFocused={() => setLoanReturn(undefined)}
           />
 
           <div className="customer-transfer-actions">

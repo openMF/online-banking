@@ -1337,3 +1337,21 @@ body:has(dialog[open]) .network-status-region:not(.in-dialog) {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+
+/* One loan of the customer (US-E05-02): its schedule says which payments are overdue. */
+.loan-transaction-amount {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.loan-period-overdue td:last-child {
+  color: #ad252d;
+  font-weight: 600;
+}
+/* Eight columns in the narrow home: tighter cells, so the table fits a desktop without scrolling. */
+.loan-details-screen .loan-schedule th,
+.loan-details-screen .loan-schedule td {
+  padding: 8px 6px;
+}
+.loan-details-screen .loan-schedule caption {
+  padding: 10px 6px;
+}

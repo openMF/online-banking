@@ -30,7 +30,7 @@ export interface NextPayment {
 }
 
 // The code Fineract pairs with each status id (LoanStatus).
-const statusCodes: Record<number, string> = {
+export const loanStatusCodes: Record<number, string> = {
   100: "submitted.and.pending.approval",
   200: "approved",
   300: "active",
@@ -75,7 +75,7 @@ export function parseLoanAccount(data: unknown): LoanSummary {
   if (!record(status) || !positiveId(status.id) || !text(status.code) || !text(status.value))
     return malformed();
   // The id decides the label, the order and the balance: it must agree with its code.
-  const known = statusCodes[status.id];
+  const known = loanStatusCodes[status.id];
   if (known && status.code !== `loanStatusType.${known}`) return malformed();
   const currency = data.currency;
   if (
