@@ -79,12 +79,14 @@ export function LoanAccounts({
     return () => controller.abort();
   }, [client, attempt]);
   useEffect(() => {
-    if (loading || focusLoan == null) return;
+    // Only a list that was read says whether the loan is still there: after a failure, the
+    // target waits for "Reintentar".
+    if (!groups || focusLoan == null) return;
     // Unless the customer has already moved on while the list was read.
     if (!document.activeElement || document.activeElement === document.body)
       (opens.current.get(focusLoan) ?? heading.current)?.focus();
     onFocused?.();
-  }, [loading, focusLoan, onFocused]);
+  }, [groups, focusLoan, onFocused]);
 
   const status = (loan: LoanSummary) =>
     loanStatusLabels[loan.status.id] ? t(loanStatusLabels[loan.status.id]) : loan.status.value;

@@ -154,6 +154,45 @@ describe("LoanAccountData adapter", () => {
     expect(application.summary).toBeUndefined();
     expect(application.nextPayment).toBeUndefined();
   });
+  it("shows no schedule for a loan that was not disbursed: it is only a proposal", () => {
+    for (const status of [
+      { id: 100, code: "loanStatusType.submitted.and.pending.approval", value: "Pending" },
+      { id: 200, code: "loanStatusType.approved", value: "Approved" },
+      { id: 500, code: "loanStatusType.rejected", value: "Rejected" },
+    ])
+      expect(read(loanDetails(63, { status })).schedule, status.code).toEqual([]);
+    for (const status of [
+      { id: 600, code: "loanStatusType.closed.obligations.met", value: "Closed" },
+      { id: 700, code: "loanStatusType.overpaid", value: "Overpaid" },
+    ])
+      expect(read(loanDetails(63, { status })).schedule, status.code).toHaveLength(3);
+  });
+  it("takes a payment as its parts within half the smallest unit of the currency, the half included", () => {
+    // A currency without decimals: half a unit is 0.5.
+    const withInterest = (interest: number) => {
+      const data = loanDetails(63, { currency: { code: "MXN", decimalPlaces: 0 } });
+      Object.assign(data.repaymentSchedule.periods[1], { interestDue: interest });
+      return data;
+    };
+    expect(read(withInterest(120.5)).schedule[0].interest).toBe(120.5);
+    expect(() => read(withInterest(120.6))).toThrow(malformed);
+  });
+  it("refuses a summary without the amounts it always shows, and keeps a zero sent as 0", () => {
+    for (const key of [
+      "totalOutstanding",
+      "totalRepayment",
+      "principalDisbursed",
+      "interestOutstanding",
+    ]) {
+      const summary: Record<string, unknown> = { ...loanDetails().summary };
+      delete summary[key];
+      expect(() => read(loanDetails(63, { summary })), key).toThrow(malformed);
+    }
+    const paidOff = read(
+      loanDetails(63, { summary: { ...loanDetails().summary, totalOutstanding: 0 } }),
+    );
+    expect(paidOff.summary!.totalOutstanding).toBe(0);
+  });
   it("refuses a loan of another client, another loan, or an answer it cannot verify", () => {
     expect(() => read(loanDetails(), [9002])).toThrow(malformed);
     // Another loan, even without a next payment that would give it away.
@@ -196,6 +235,9 @@ describe("LoanAccountData adapter", () => {
       ["complete as text", schedule((rows) => (rows[1].complete = "yes"))],
       ["down payment as text", schedule((rows) => (rows[1].downPaymentPeriod = "no"))],
       ["a disbursement without a date", schedule((rows) => (rows[0].dueDate = null))],
+      // A payment that lost its number, last of all so no later number gives it away.
+      ["the last payment without a number", schedule((rows) => (rows[3].period = null))],
+      ["a disbursement with nothing lent", schedule((rows) => (rows[0].principalDisbursed = 0))],
       ["transactions", loanDetails(63, { transactions: {} })],
       [
         "a transaction id",

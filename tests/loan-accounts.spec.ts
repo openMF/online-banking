@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { accounts } from "./fixtures/accounts";
 import { loanAccounts, loanDelinquency } from "./fixtures/loanAccounts";
-import { loanDetails } from "./fixtures/loanDetails";
+import { loanDetails, loanToday } from "./fixtures/loanDetails";
 import { login } from "./fixtures/savings";
 
 // US-E05-01 (MX-470): the loans of the signed-in customer on the home, and US-E05-02 (MX-471):
@@ -170,6 +170,8 @@ test("opens a loan with its schedule and transactions, and comes back to its row
   page,
 }) => {
   const state = await configure(page);
+  // The day the fixture is read on: one payment paid, one overdue, one still to come.
+  await page.clock.setFixedTime(new Date(`${loanToday}T12:00:00`));
   await signIn(page);
   const open = page.getByRole("button", {
     name: "Ver detalles de Synthetic Late Loan, préstamo 000000063",

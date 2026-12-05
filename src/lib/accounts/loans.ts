@@ -46,7 +46,7 @@ export const loanStatusCodes: Record<number, string> = {
 /** Disbursed and still running: these have a next payment. */
 export const activeLoan = new Set([300, 303, 304]);
 // Disbursed at some point, so they have a balance, even a zero one.
-const disbursed = new Set([300, 303, 304, 600, 601, 602, 700]);
+export const disbursedLoan = new Set([300, 303, 304, 600, 601, 602, 700]);
 // Active first, then applications, then finished loans, then refused applications.
 const statusRank: Record<number, number> = {
   300: 0,
@@ -97,7 +97,7 @@ export function parseLoanAccount(data: unknown): LoanSummary {
     principal: owed(data.originalLoan),
     inArrears: data.inArrears === true,
   };
-  if (disbursed.has(status.id)) loan.outstanding = owed(data.loanBalance);
+  if (disbursedLoan.has(status.id)) loan.outstanding = owed(data.loanBalance);
   return loan;
 }
 

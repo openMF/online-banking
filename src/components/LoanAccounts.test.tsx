@@ -248,3 +248,33 @@ describe("opening a loan", () => {
     );
   });
 });
+
+it("keeps the loan to come back to while the list fails, and focuses it once it is read", async () => {
+  const focused = vi.fn();
+  const client = {
+    listLoans: vi.fn<LoanAccountsClient["listLoans"]>(async () => {
+      throw new AccountsError("unavailable");
+    }),
+    nextPayment: vi.fn(async (id: number) => next(id)),
+  };
+  render(
+    <I18nProvider>
+      <LoanAccounts
+        client={client}
+        onExpired={vi.fn()}
+        onOpen={vi.fn()}
+        focusLoan={63}
+        onFocused={focused}
+      />
+    </I18nProvider>,
+  );
+  await screen.findByText("No pudimos consultar tus préstamos. Intenta la consulta de nuevo.");
+  expect(focused).not.toHaveBeenCalled();
+  client.listLoans.mockImplementation(async () => groups());
+  fireEvent.click(screen.getByText("Reintentar"));
+  const row = await screen.findByRole("button", {
+    name: "Ver detalles de Synthetic Late Loan, préstamo 000000063",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(row));
+  expect(focused).toHaveBeenCalledOnce();
+});

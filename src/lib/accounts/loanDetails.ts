@@ -3,7 +3,7 @@ import type { Period, RatePeriod } from "../loans/simulation";
 import { positiveId, record } from "../savings/client";
 import { todayIso } from "../transfers";
 import { AccountsError, readAccounts } from "./client";
-import { loanStatusCodes, parseNextPayment, type NextPayment } from "./loans";
+import { disbursedLoan, loanStatusCodes, parseNextPayment, type NextPayment } from "./loans";
 import { amount, day, finite, malformed, text } from "./parse";
 
 /**
@@ -108,7 +108,9 @@ const shownTransactions: Record<number, string> = {
 };
 const bookkeeping = new Set([10, 19, 32, 34, 36, 39, 42, 43]);
 
-const owed = (value: unknown): number => {
+/** An amount that cannot be negative. Fineract may send a zero as null, unless it is `required`. */
+const owed = (value: unknown, required = false): number => {
+  if (value == null && required) return malformed();
   const result = amount(value);
   return result >= 0 ? result : malformed();
 };
@@ -132,8 +134,11 @@ function parseSchedule(data: unknown, currency: LoanDetails["currency"], today: 
   for (const row of data.periods as unknown[]) {
     if (!record(row)) return malformed();
     // A disbursement has no number: it is not a payment.
+    // A disbursement has no number and is not a payment. A row without a number that is not one
+    // is a payment that lost it: refused, never dropped.
     if (row.period == null) {
-      if (!day(row.dueDate)) return malformed();
+      const lent = row.principalDisbursed;
+      if (!day(row.dueDate) || !finite(lent) || lent <= 0) return malformed();
       continue;
     }
     if (row.period !== schedule.length + 1) return malformed();
@@ -148,7 +153,7 @@ function parseSchedule(data: unknown, currency: LoanDetails["currency"], today: 
     const fees = owed(row.feeChargesDue) + owed(row.penaltyChargesDue);
     const total = owed(row.totalDueForPeriod);
     // A payment is its parts.
-    if (Math.abs(principal + interest + fees - total) >= half) return malformed();
+    if (Math.abs(principal + interest + fees - total) > half) return malformed();
     schedule.push({
       number: row.period,
       downPayment: row.downPaymentPeriod === true,
@@ -245,22 +250,25 @@ export function parseLoanDetails(
       maturity: day(timeline.expectedMaturityDate),
       closed: day(timeline.closedOnDate),
     },
-    schedule: parseSchedule(data.repaymentSchedule, money, today),
+    // An application's schedule is only a proposal until the loan is disbursed: none is shown.
+    schedule: disbursedLoan.has(status.id)
+      ? parseSchedule(data.repaymentSchedule, money, today)
+      : [],
     transactions: parseTransactions(data.transactions, money),
   };
   const summary = data.summary;
   if (summary != null) {
     if (!record(summary)) return malformed();
     details.summary = {
-      disbursed: owed(summary.principalDisbursed),
+      disbursed: owed(summary.principalDisbursed, true),
       principalPaid: owed(summary.principalPaid),
       principalOutstanding: owed(summary.principalOutstanding),
       interestCharged: owed(summary.interestCharged),
-      interestOutstanding: owed(summary.interestOutstanding),
+      interestOutstanding: owed(summary.interestOutstanding, true),
       feesOutstanding:
         owed(summary.feeChargesOutstanding) + owed(summary.penaltyChargesOutstanding),
-      totalPaid: owed(summary.totalRepayment),
-      totalOutstanding: owed(summary.totalOutstanding),
+      totalPaid: owed(summary.totalRepayment, true),
+      totalOutstanding: owed(summary.totalOutstanding, true),
       totalOverdue: owed(summary.totalOverdue),
     };
   }
