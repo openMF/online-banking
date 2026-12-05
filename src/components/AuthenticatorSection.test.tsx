@@ -535,4 +535,234 @@ describe("AuthenticatorSection", () => {
     await waitFor(() => expect(api.remove).toHaveBeenCalledWith("GRANT-TOKEN"));
     expect(stepUp.verify).toHaveBeenCalledWith(11, "246810");
   });
+
+  // -----------------------------------------------------------------------------------------------
+  // post-verification error recovery (codes and removal)
+  // -----------------------------------------------------------------------------------------------
+
+  it("lets the user retry recovery-code regeneration with the existing grant after a 503 error", async () => {
+    const newRecoveryCodes = vi
+      .fn<AuthenticatorApi["newRecoveryCodes"]>()
+      .mockRejectedValueOnce(new StepUpError("unavailable"))
+      .mockResolvedValueOnce({ recoveryCodes: CODES });
+    const api = fakeAuth(status({ status: "ACTIVE", recoveryCodesRemaining: 4 }), {
+      newRecoveryCodes,
+    });
+    const stepUp = renderSection(api);
+    const user = userEvent.setup();
+
+    await user.click(
+      await screen.findByRole("button", { name: /Generar códigos de recuperación nuevos/ }),
+    );
+    await user.type(await screen.findByLabelText("Código de verificación"), "123456");
+    await user.click(screen.getByRole("button", { name: "Generar códigos nuevos" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("no está disponible");
+    expect(screen.queryByText("Verificación completada.")).toBeNull();
+    const heading = screen.getByRole("heading", { name: "App de autenticación" });
+    await waitFor(() => expect(document.activeElement).toBe(heading.parentElement));
+
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+
+    await waitFor(() => expect(newRecoveryCodes).toHaveBeenCalledTimes(2));
+    expect(newRecoveryCodes).toHaveBeenNthCalledWith(1, "GRANT-TOKEN");
+    expect(newRecoveryCodes).toHaveBeenNthCalledWith(2, "GRANT-TOKEN");
+    expect(stepUp.createChallenge).toHaveBeenCalledTimes(1);
+    expect(stepUp.verify).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/Los anteriores ya no sirven/)).toBeTruthy();
+    CODES.forEach((code) => expect(screen.getByText(code)).toBeTruthy());
+    expect(document.body.textContent).not.toContain("GRANT-TOKEN");
+  });
+
+  it("lets the user cancel recovery-code regeneration after an offline error and return to active", async () => {
+    const getStatus = vi
+      .fn<AuthenticatorApi["getStatus"]>()
+      .mockResolvedValueOnce(status({ status: "ACTIVE", recoveryCodesRemaining: 4 }))
+      .mockRejectedValue(new StepUpError("offline"));
+    const newRecoveryCodes = vi
+      .fn<AuthenticatorApi["newRecoveryCodes"]>()
+      .mockRejectedValue(new StepUpError("offline"));
+    const api = fakeAuth(status({ status: "ACTIVE", recoveryCodesRemaining: 4 }), {
+      getStatus,
+      newRecoveryCodes,
+    });
+    renderSection(api);
+    const user = userEvent.setup();
+
+    await user.click(
+      await screen.findByRole("button", { name: /Generar códigos de recuperación nuevos/ }),
+    );
+    await user.type(await screen.findByLabelText("Código de verificación"), "123456");
+    await user.click(screen.getByRole("button", { name: "Generar códigos nuevos" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Sin conexión a internet");
+    expect(screen.queryByText("Verificación completada.")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
+
+    expect(await screen.findByText("Tu app de autenticación está activa.")).toBeTruthy();
+    expect(newRecoveryCodes).toHaveBeenCalledTimes(1);
+    expect(getStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the user retry TOTP removal with the existing grant after a 503 error", async () => {
+    let current = status({ status: "ACTIVE", recoveryCodesRemaining: 5 });
+    const remove = vi
+      .fn<AuthenticatorApi["remove"]>()
+      .mockRejectedValueOnce(new StepUpError("unavailable"))
+      .mockImplementationOnce(async () => {
+        current = status();
+      });
+    const api = fakeAuth(current, {
+      getStatus: vi.fn(async () => current),
+      remove,
+    });
+    const stepUp = renderSection(api);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: /Quitar la app de autenticación/ }));
+    await user.type(await screen.findByLabelText("Código de verificación"), "123456");
+    await user.click(screen.getByRole("button", { name: "Quitar app de autenticación" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("no está disponible");
+    expect(screen.queryByText("Verificación completada.")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+
+    await waitFor(() => expect(remove).toHaveBeenCalledTimes(2));
+    expect(remove).toHaveBeenNthCalledWith(1, "GRANT-TOKEN");
+    expect(remove).toHaveBeenNthCalledWith(2, "GRANT-TOKEN");
+    expect(stepUp.createChallenge).toHaveBeenCalledTimes(1);
+    expect(stepUp.verify).toHaveBeenCalledTimes(1);
+    expect(
+      await screen.findByText(/Quitamos tu app de autenticación\. Ya puedes recibir códigos/),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Vincular una app de autenticación/ })).toBeTruthy();
+  });
+
+  it("lets the user cancel TOTP removal after a network error and return to active", async () => {
+    const remove = vi
+      .fn<AuthenticatorApi["remove"]>()
+      .mockRejectedValue(new StepUpError("network"));
+    const api = fakeAuth(status({ status: "ACTIVE", recoveryCodesRemaining: 5 }), { remove });
+    renderSection(api);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: /Quitar la app de autenticación/ }));
+    await user.type(await screen.findByLabelText("Código de verificación"), "123456");
+    await user.click(screen.getByRole("button", { name: "Quitar app de autenticación" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("No pudimos conectar");
+    expect(screen.queryByText("Verificación completada.")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
+
+    expect(await screen.findByText("Tu app de autenticación está activa.")).toBeTruthy();
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for verification again if a retry fails because the grant expired", async () => {
+    const newRecoveryCodes = vi
+      .fn<AuthenticatorApi["newRecoveryCodes"]>()
+      .mockRejectedValueOnce(new StepUpError("unavailable"))
+      .mockRejectedValueOnce(new StepUpError("invalid"));
+    const api = fakeAuth(status({ status: "ACTIVE", recoveryCodesRemaining: 4 }), {
+      newRecoveryCodes,
+    });
+    const stepUp = renderSection(api);
+    const user = userEvent.setup();
+
+    await user.click(
+      await screen.findByRole("button", { name: /Generar códigos de recuperación nuevos/ }),
+    );
+    await user.type(await screen.findByLabelText("Código de verificación"), "123456");
+    await user.click(screen.getByRole("button", { name: "Generar códigos nuevos" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("no está disponible");
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("ya no es válida");
+    expect(await screen.findByLabelText("Código de verificación")).toBeTruthy();
+    expect(stepUp.createChallenge).toHaveBeenCalledTimes(2);
+  });
+
+  it("reloads status without a false success message when recovery-code generation returns totp.not.enrolled", async () => {
+    let current = status({ status: "ACTIVE", recoveryCodesRemaining: 3 });
+    const getStatus = vi.fn(async () => current);
+    const newRecoveryCodes = vi.fn(async () => {
+      current = status();
+      throw new StepUpError("totp.not.enrolled");
+    });
+    const api = fakeAuth(current, { getStatus, newRecoveryCodes });
+    renderSection(api);
+    const user = userEvent.setup();
+
+    await user.click(
+      await screen.findByRole("button", { name: /Generar códigos de recuperación nuevos/ }),
+    );
+    await user.type(await screen.findByLabelText("Código de verificación"), "123456");
+    await user.click(screen.getByRole("button", { name: "Generar códigos nuevos" }));
+
+    expect(await screen.findByText("No has vinculado una app de autenticación.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Vincular una app de autenticación/ })).toBeTruthy();
+    expect(getStatus).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/Los anteriores ya no sirven/)).toBeNull();
+    expect(screen.queryByText(/Quitamos tu app de autenticación/)).toBeNull();
+    expect(screen.queryByText("Verificación completada.")).toBeNull();
+    expect(document.body.textContent).not.toContain("GRANT-TOKEN");
+  });
+
+  it("reloads status without a false success message when TOTP removal returns totp.not.enrolled", async () => {
+    let current = status({ status: "ACTIVE", recoveryCodesRemaining: 3 });
+    const getStatus = vi.fn(async () => current);
+    const remove = vi.fn(async () => {
+      current = status();
+      throw new StepUpError("totp.not.enrolled");
+    });
+    const api = fakeAuth(current, { getStatus, remove });
+    renderSection(api);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: /Quitar la app de autenticación/ }));
+    await user.type(await screen.findByLabelText("Código de verificación"), "123456");
+    await user.click(screen.getByRole("button", { name: "Quitar app de autenticación" }));
+
+    expect(await screen.findByText("No has vinculado una app de autenticación.")).toBeTruthy();
+    expect(getStatus).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/Quitamos tu app de autenticación/)).toBeNull();
+    expect(screen.queryByText("Verificación completada.")).toBeNull();
+  });
+
+  it("shows loading state and blocks duplicate submissions while retrying post-verification management", async () => {
+    let resolveSecond!: (value: { recoveryCodes: string[] }) => void;
+    const newRecoveryCodes = vi
+      .fn<AuthenticatorApi["newRecoveryCodes"]>()
+      .mockRejectedValueOnce(new StepUpError("unavailable"))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+    const api = fakeAuth(status({ status: "ACTIVE", recoveryCodesRemaining: 3 }), {
+      newRecoveryCodes,
+    });
+    renderSection(api);
+    const user = userEvent.setup();
+
+    await user.click(
+      await screen.findByRole("button", { name: /Generar códigos de recuperación nuevos/ }),
+    );
+    await user.type(await screen.findByLabelText("Código de verificación"), "123456");
+    await user.click(screen.getByRole("button", { name: "Generar códigos nuevos" }));
+
+    const retryButton = await screen.findByRole("button", { name: "Reintentar" });
+    await user.click(retryButton);
+
+    expect(screen.getByRole("status").textContent).toBe("Cargando…");
+    expect(newRecoveryCodes).toHaveBeenCalledTimes(2);
+
+    resolveSecond({ recoveryCodes: CODES });
+    expect(await screen.findByText(/Los anteriores ya no sirven/)).toBeTruthy();
+  });
 });
