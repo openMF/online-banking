@@ -126,6 +126,82 @@ describe("selfRequest through the customer session", () => {
     }
   });
 
+  it("preserves offline, timeout, and cancelled reasons from customer session errors", async () => {
+    const { customer: offlineCustomer } = fakeCustomer(new AuthenticationError("offline"));
+    const offline = await rejected(selfRequest("/user", { customer: offlineCustomer }));
+    expect(offline.status).toBe(0);
+    expect(offline.code).toBe("error.network");
+    expect(offline.details.reason).toBe("offline");
+    expect(offline.problem).toBe("offline");
+
+    const { customer: timeoutCustomer } = fakeCustomer(new AuthenticationError("timeout"));
+    const timeout = await rejected(selfRequest("/user", { customer: timeoutCustomer }));
+    expect(timeout.status).toBe(0);
+    expect(timeout.code).toBe("error.network");
+    expect(timeout.details.reason).toBe("timeout");
+    expect(timeout.problem).toBe("timeout");
+
+    const { customer: cancelledCustomer } = fakeCustomer(new AuthenticationError("cancelled"));
+    const cancelled = await rejected(selfRequest("/user", { customer: cancelledCustomer }));
+    expect(cancelled.status).toBe(0);
+    expect(cancelled.code).toBe("error.network");
+    expect(cancelled.details.reason).toBe("cancelled");
+    expect(cancelled.problem).toBe("network");
+  });
+
+  it("falls back to generic network error for network, malformed, and non-AuthenticationError failures", async () => {
+    for (const failure of [
+      new AuthenticationError("network"),
+      new AuthenticationError("malformed"),
+      new TypeError("secret transport failure"),
+    ]) {
+      const { customer } = fakeCustomer(failure);
+      const error = await rejected(selfRequest("/user", { customer }));
+      expect(error).toBeInstanceOf(SelfServiceError);
+      expect(error.status).toBe(0);
+      expect(error.code).toBe("error.network");
+      expect(error.details).toEqual({});
+      expect(error.problem).toBe("network");
+      expect(error.message).not.toContain("secret");
+    }
+  });
+
+  it("retains 401 session-expiration behavior for AuthenticationError('expired')", async () => {
+    const { customer } = fakeCustomer(new AuthenticationError("expired"));
+    const error = await rejected(selfRequest("/user", { customer }));
+    expect(error).toBeInstanceOf(SelfServiceError);
+    expect(error.status).toBe(401);
+    expect(error.code).toBe("error.http.401");
+    expect(error.problem).toBe("unauthorized");
+  });
+
+  it("keeps direct selfRequest error mapping unaffected", async () => {
+    const offlineSpy = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      const fetchImpl = vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }) as unknown as typeof fetch;
+      const error = await rejected(
+        selfRequest("/stepup/config", {
+          fetchImpl,
+          config: {
+            baseUrl: "https://bank.example",
+            apiPath: "/api",
+            tenantId: "t1",
+          },
+          session: null,
+          retry: { policy: { retries: 0 } },
+        }),
+      );
+      expect(error.status).toBe(0);
+      expect(error.code).toBe("error.network");
+      expect(error.details.reason).toBe("offline");
+      expect(error.problem).toBe("offline");
+    } finally {
+      offlineSpy.mockRestore();
+    }
+  });
+
   it("an empty answer is undefined, like a direct call", async () => {
     const { customer } = fakeCustomer({ data: null });
     await expect(selfRequest("/user", { customer })).resolves.toBeUndefined();
