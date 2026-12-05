@@ -165,7 +165,15 @@ async function viaCustomer<T>(path: string, options: RequestOptions): Promise<T>
       }
       throw new SelfServiceError(401, "error.http.401", "The session ended");
     }
-    // Network, timeout, cancelled, malformed: the same words as a direct call, nothing leaked.
+    if (
+      error instanceof AuthenticationError &&
+      (error.code === "offline" || error.code === "timeout" || error.code === "cancelled")
+    ) {
+      throw new SelfServiceError(0, "error.network", "The server could not be reached", {
+        reason: error.code,
+      });
+    }
+    // Network, malformed and unexpected errors: the same words as a direct call, nothing leaked.
     throw new SelfServiceError(0, "error.network", "The server could not be reached");
   }
   if (!response.ok) throw toError(response.status, response.data);
