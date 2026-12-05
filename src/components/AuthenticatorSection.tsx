@@ -109,6 +109,10 @@ export function AuthenticatorSection({ api, stepUpApi, onChanged }: Props) {
     if (error === "otp.invalid" || error === "format") field.current?.select();
   }, [error]);
 
+  useEffect(() => {
+    if (phase === "applying" && error && !auth.busy) heading.current?.focus();
+  }, [phase, error, auth.busy]);
+
   if (phase === "hidden") return null;
 
   async function copy(text: string, what: "key" | "codes") {
@@ -283,6 +287,39 @@ export function AuthenticatorSection({ api, stepUpApi, onChanged }: Props) {
               onBack={auth.cancel}
               backLabel="Cancelar"
             />
+          </div>
+        )}
+
+        {phase === "applying" && (
+          <div className="authenticator-block">
+            {auth.busy && (
+              <p className="authenticator-status" role="status">
+                Cargando…
+              </p>
+            )}
+            {failure}
+            {!auth.busy && error && (
+              <div className="authenticator-actions row">
+                {error !== "session.required" && (
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    disabled={auth.busy}
+                    onClick={auth.retry}
+                  >
+                    Reintentar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="back-link centered"
+                  disabled={auth.busy}
+                  onClick={auth.cancel}
+                >
+                  Cancelar
+                </button>
+              </div>
+            )}
           </div>
         )}
 
