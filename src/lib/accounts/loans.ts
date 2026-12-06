@@ -1,6 +1,6 @@
 import type { CustomerSession } from "../authentication/client";
 import { positiveId, record } from "../savings/client";
-import { AccountsError, readAccounts } from "./client";
+import { AccountsError, everyClient, readAccounts } from "./client";
 import { amount, day, finite, malformed, text } from "./parse";
 
 /**
@@ -136,7 +136,7 @@ export function createLoanAccountsClient(session: CustomerSession) {
       // A client listed twice by the login is still read, and shown, once.
       const clients = [...new Set(session.identity.clients)];
       if (!clients.every(positiveId)) throw new AccountsError("denied");
-      const results = await Promise.allSettled(
+      return everyClient(
         clients.map(async (clientId) => ({
           clientId,
           loans: parseLoanAccounts(
@@ -147,15 +147,6 @@ export function createLoanAccountsClient(session: CustomerSession) {
           ),
         })),
       );
-      const failures = results.flatMap((result) =>
-        result.status === "rejected" ? [result.reason as unknown] : [],
-      );
-      // Every read is waited for: an expired session ends it, whichever client failed first.
-      const expired = failures.find(
-        (failure) => failure instanceof AccountsError && failure.code === "expired",
-      );
-      if (expired || failures.length) throw expired ?? failures[0];
-      return results.map((result) => (result as PromiseFulfilledResult<ClientLoans>).value);
     },
     /**
      * The next payment of one loan. The plugin answers only for a loan of this login's clients,
