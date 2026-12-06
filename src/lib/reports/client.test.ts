@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { AuthenticationError, type CustomerSession } from "../authentication/client";
 import { buildSelfServiceUrl } from "../self-service-config";
-import { createReportsClient } from "./client";
+import { createReportsClient, ReportsError } from "./client";
 
 const config = {
   baseUrl: "https://bank.invalid/fineract-provider/api/v1/self",
@@ -48,4 +48,55 @@ it("reports an ended session as a 401, so the screen can end it too", async () =
   const { client, request } = setup();
   request.mockRejectedValue(new AuthenticationError("expired"));
   await expect(client.list()).rejects.toMatchObject({ status: 401 });
+});
+
+it("returns the downloaded blob on success", async () => {
+  const { client, download } = setup();
+  const blob = new Blob(["pdf-content"], { type: "application/pdf" });
+  download.mockResolvedValue({
+    status: 200,
+    ok: true,
+    blob,
+    contentType: "application/pdf",
+  });
+
+  const result = await client.download("ClientSummary", { R_clientId: "81" }, "PDF");
+
+  expect(result).toBe(blob);
+  expect(download).toHaveBeenCalledWith(
+    "runreports/ClientSummary",
+    expect.objectContaining({
+      method: "GET",
+      query: { R_clientId: "81", "output-type": "PDF" },
+    }),
+  );
+});
+
+it("reports an ended session during download as a 401, so the screen can end it too", async () => {
+  const { client, download } = setup();
+  download.mockRejectedValue(new AuthenticationError("expired"));
+
+  const error = await client.download("ClientSummary", {}, "CSV").catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(ReportsError);
+  expect(error).toMatchObject({ message: "Your session has ended.", status: 401 });
+});
+
+it("wraps other download failures as ReportsError", async () => {
+  const { client, download } = setup();
+  download.mockRejectedValueOnce(new AuthenticationError("network"));
+
+  const networkError = await client.download("ClientSummary", {}, "PDF").catch((e: unknown) => e);
+  expect(networkError).toBeInstanceOf(ReportsError);
+  expect(networkError).toMatchObject({ message: "network", status: undefined });
+
+  download.mockResolvedValueOnce({
+    status: 500,
+    ok: false,
+    blob: new Blob(),
+    contentType: "application/json",
+  });
+
+  const httpError = await client.download("ClientSummary", {}, "CSV").catch((e: unknown) => e);
+  expect(httpError).toBeInstanceOf(ReportsError);
+  expect(httpError).toMatchObject({ message: "Report download failed (500).", status: 500 });
 });

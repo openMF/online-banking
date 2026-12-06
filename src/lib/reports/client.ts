@@ -38,6 +38,15 @@ function parseArray<T>(data: unknown, label: string): T[] {
   throw new ReportsError(`Invalid ${label} response.`);
 }
 
+function toReportsError(error: unknown, fallback: string): ReportsError {
+  if (error instanceof ReportsError) return error;
+  // The session ended (it expired, or an earlier 401 discarded the credential).
+  if (error instanceof AuthenticationError && error.code === "expired") {
+    return new ReportsError("Your session has ended.", 401);
+  }
+  return new ReportsError(error instanceof Error ? error.message : fallback);
+}
+
 export function createReportsClient(session: CustomerSession) {
   // Relative to /v1/self, like every other resource: buildSelfServiceUrl refuses a leading "/".
   const base = "runreports";
@@ -63,14 +72,7 @@ export function createReportsClient(session: CustomerSession) {
 
       return response.data;
     } catch (error) {
-      if (error instanceof ReportsError) throw error;
-      // The session ended (it expired, or an earlier 401 discarded the credential).
-      if (error instanceof AuthenticationError && error.code === "expired") {
-        throw new ReportsError("Your session has ended.", 401);
-      }
-      throw new ReportsError(
-        error instanceof Error ? error.message : "Unable to load reports.",
-      );
+      throw toReportsError(error, "Unable to load reports.");
     }
   }
 
@@ -124,22 +126,26 @@ export function createReportsClient(session: CustomerSession) {
       };
 
       if (!session.download) {
-  throw new ReportsError("Report downloads are unavailable.");
-}
-
-const response = await session.download(
-  `${base}/${encodeURIComponent(reportName)}`,
-  { method: "GET", query, signal },
-);
-
-      if (!response.ok) {
-        throw new ReportsError(
-          `Report download failed (${response.status}).`,
-          response.status,
-        );
+        throw new ReportsError("Report downloads are unavailable.");
       }
 
-      return response.blob;
+      try {
+        const response = await session.download(
+          `${base}/${encodeURIComponent(reportName)}`,
+          { method: "GET", query, signal },
+        );
+
+        if (!response.ok) {
+          throw new ReportsError(
+            `Report download failed (${response.status}).`,
+            response.status,
+          );
+        }
+
+        return response.blob;
+      } catch (error) {
+        throw toReportsError(error, "Download failed.");
+      }
     },
   };
 }
