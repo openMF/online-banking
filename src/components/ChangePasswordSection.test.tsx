@@ -3,7 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import { PasswordError, type PasswordApi } from "../lib/password";
-import type { StepUpApi, StepUpChallenge, StepUpConfig, StepUpGrant } from "../lib/stepup";
+import {
+  StepUpError,
+  type StepUpApi,
+  type StepUpChallenge,
+  type StepUpConfig,
+  type StepUpGrant,
+} from "../lib/stepup";
 import { ChangePasswordSection } from "./ChangePasswordSection";
 
 const config: StepUpConfig = {
@@ -233,6 +239,20 @@ describe("ChangePasswordSection", () => {
     await verify(user);
 
     await waitFor(() => expect(onExpired).toHaveBeenCalledTimes(1));
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("ends the session when step-up verification reports session.required", async () => {
+    const stepUp = fakeStepUp({
+      verify: vi.fn().mockRejectedValue(new StepUpError("session.required")),
+    });
+    const { user, password, onExpired, onChanged } = setup(fakePassword(), stepUp);
+    await fill(user);
+    await user.click(screen.getByRole("button", { name: "Continuar" }));
+    await verify(user);
+
+    await waitFor(() => expect(onExpired).toHaveBeenCalledTimes(1));
+    expect(password.change).not.toHaveBeenCalled();
     expect(onChanged).not.toHaveBeenCalled();
   });
 

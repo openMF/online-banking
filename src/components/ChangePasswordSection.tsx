@@ -156,6 +156,7 @@ export function ChangePasswordSection({ api, stepUpApi, onChanged, onExpired }: 
               api={stepUpApi}
               action="CHANGE_PASSWORD"
               submitLabel="Cambiar contraseña"
+              onExpired={onExpired}
               onVerified={(token) => {
                 grant.current = token;
                 void save(token);
