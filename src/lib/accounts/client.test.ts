@@ -202,6 +202,16 @@ describe("authenticated accounts client", () => {
       expect(await failure(client.listSavings()), code).toEqual(new AccountsError(code));
     }
   });
+  it("says the session expired whichever client's read fails first", async () => {
+    // The first client fails at once; the second says the session expired later.
+    const { request, client } = setup([9001, 9002]);
+    request.mockImplementation(async (resource) =>
+      resource === "clients/9001/accounts"
+        ? { status: 500, ok: false, data: {} }
+        : new Promise((done) => setTimeout(() => done({ status: 401, ok: false, data: {} }), 20)),
+    );
+    expect(await failure(client.listSavings())).toEqual(new AccountsError("expired"));
+  });
   it("fails the whole list when one client fails, so a partial list never looks complete", async () => {
     const { request, client } = setup([9001, 9002]);
     request.mockImplementation(async (resource) =>
