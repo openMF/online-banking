@@ -146,6 +146,22 @@ export async function readAccounts(
   }
 }
 
+/**
+ * The reads of every linked client, all of them or none: a partial list would look complete.
+ * Every read is waited for, so an expired session ends it whichever client failed first.
+ */
+export async function everyClient<T>(reads: Promise<T>[]): Promise<T[]> {
+  const results = await Promise.allSettled(reads);
+  const failures = results.flatMap((result) =>
+    result.status === "rejected" ? [result.reason as unknown] : [],
+  );
+  const expired = failures.find(
+    (failure) => failure instanceof AccountsError && failure.code === "expired",
+  );
+  if (expired || failures.length) throw expired ?? failures[0];
+  return results.map((result) => (result as PromiseFulfilledResult<T>).value);
+}
+
 /** Read only. Lists the accounts of the clients linked to this login, never any other client. */
 export function createAccountsClient(session: CustomerSession) {
   return {
@@ -154,7 +170,7 @@ export function createAccountsClient(session: CustomerSession) {
       // A client listed twice by the login is still read, and shown, once.
       const clients = [...new Set(session.identity.clients)];
       if (!clients.every(positiveId)) throw new AccountsError("denied");
-      return Promise.all(
+      return everyClient(
         clients.map(async (clientId) => ({
           clientId,
           accounts: parseSavingsAccounts(
