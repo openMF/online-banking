@@ -217,3 +217,112 @@ it("returns to the refreshed account list when applying from an existing account
   await screen.findByRole("heading", { name: "Mis cuentas de acciones" });
   await screen.findByRole("button", { name: /Ver cuenta de acciones/ });
 });
+
+it("exits review mode, clears stale selection and reloads fresh terms when product conditions change during confirmation", async () => {
+  let changed = false;
+  const v = setup({
+    template: (selected) =>
+      template(
+        selected,
+        changed
+          ? { nominalShares: 12, marketPrice: [{ id: 1, fromDate: [2026, 1, 1], shareValue: 12.5 }] }
+          : {},
+      ),
+  });
+  await open();
+  await review();
+
+  changed = true;
+  fireEvent.click(screen.getByRole("button", { name: "Confirmar solicitud de acciones" }));
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Las condiciones del producto cambiaron");
+  expect(screen.queryByRole("region", { name: "Revisar solicitud de acciones" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Confirmar solicitud de acciones" })).toBeNull();
+  expect(screen.queryByText("Condiciones del producto de acciones")).toBeNull();
+  const productSelect = screen.getByLabelText("Producto de acciones") as HTMLSelectElement;
+  expect(productSelect.disabled).toBe(false);
+  expect(productSelect.value).toBe("");
+  expect(v.posts()).toHaveLength(0);
+
+  fireEvent.change(productSelect, { target: { value: "6" } });
+  await screen.findByText("Condiciones del producto de acciones");
+  expect(screen.getByText(/12\.50 MXN/)).toBeTruthy();
+  expect((screen.getByLabelText("Acciones solicitadas") as HTMLInputElement).value).toBe("12");
+
+  await review();
+  expect(screen.getByText(/150\.00 MXN/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Confirmar solicitud de acciones" }));
+  await screen.findByText("Solicitud de acciones recibida");
+  expect(v.posts()).toHaveLength(1);
+});
+
+it("exits review mode and re-enables the form when the server rejects confirmation", async () => {
+  let reject = true;
+  const v = setup({
+    post: async () => (reject ? { ok: false, status: 422, data: {} } : ok({ resourceId: 477 })),
+  });
+  await open();
+  await review();
+
+  fireEvent.click(screen.getByRole("button", { name: "Confirmar solicitud de acciones" }));
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("La institución rechazó la solicitud");
+  expect(screen.queryByRole("region", { name: "Revisar solicitud de acciones" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Confirmar solicitud de acciones" })).toBeNull();
+
+  const productSelect = screen.getByLabelText("Producto de acciones") as HTMLSelectElement;
+  const savingsSelect = screen.getByLabelText("Cuenta de ahorro vinculada") as HTMLSelectElement;
+  const sharesInput = screen.getByLabelText("Acciones solicitadas") as HTMLInputElement;
+  const dateInput = screen.getByLabelText("Fecha de solicitud") as HTMLInputElement;
+  expect(productSelect.disabled).toBe(false);
+  expect(savingsSelect.disabled).toBe(false);
+  expect(sharesInput.disabled).toBe(false);
+  expect(dateInput.disabled).toBe(false);
+  expect(productSelect.value).toBe("6");
+  expect(savingsSelect.value).toBe("5");
+  expect(sharesInput.value).toBe("10");
+  expect(dateInput.value).toBe("2026-11-03");
+  expect(v.posts()).toHaveLength(1);
+
+  const reviewButton = screen.getByRole("button", { name: "Revisar solicitud de acciones" });
+  fireEvent.click(reviewButton);
+  await screen.findByRole("region", { name: "Revisar solicitud de acciones" });
+  expect(v.posts()).toHaveLength(1);
+
+  reject = false;
+  fireEvent.click(screen.getByRole("button", { name: "Confirmar solicitud de acciones" }));
+  await screen.findByText("Solicitud de acciones recibida");
+  expect(v.posts()).toHaveLength(2);
+});
+
+it("exits review mode on pre-dispatch unavailable errors so the user can retry safely", async () => {
+  let failPreflight = false;
+  const v = setup({
+    template: (selected) => {
+      if (failPreflight && selected) throw new Error("temporary network failure");
+      return template(selected);
+    },
+  });
+  await open();
+  await review();
+
+  failPreflight = true;
+  fireEvent.click(screen.getByRole("button", { name: "Confirmar solicitud de acciones" }));
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("No pudimos consultar las condiciones de acciones");
+  expect(screen.queryByRole("region", { name: "Revisar solicitud de acciones" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Confirmar solicitud de acciones" })).toBeNull();
+  expect((screen.getByLabelText("Producto de acciones") as HTMLSelectElement).disabled).toBe(false);
+  expect((screen.getByLabelText("Acciones solicitadas") as HTMLInputElement).disabled).toBe(false);
+  expect(v.posts()).toHaveLength(0);
+
+  failPreflight = false;
+  fireEvent.click(screen.getByRole("button", { name: "Revisar solicitud de acciones" }));
+  await screen.findByRole("region", { name: "Revisar solicitud de acciones" });
+  fireEvent.click(screen.getByRole("button", { name: "Confirmar solicitud de acciones" }));
+  await screen.findByText("Solicitud de acciones recibida");
+  expect(v.posts()).toHaveLength(1);
+});
