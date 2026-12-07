@@ -168,3 +168,147 @@ it("refreshes and removes pending-only actions when approval races a correction"
   expect(screen.queryByRole("button", { name: "Corregir solicitud" })).toBeNull();
   expect(s.request.mock.calls.filter(([, o]) => o.method === "PUT")).toHaveLength(0);
 });
+
+it("isolates uncertain creation locks by client, allows independent submission for another client, and restores each client's state on switch", async () => {
+  const otherClientId = 9002;
+  const records: Record<number, ReturnType<typeof loan>> = {
+    473: { ...loan(), id: 473, clientId, loanProductId: 27 },
+    474: {
+      ...loan(undefined, 2000),
+      id: 474,
+      accountNo: "SYN-474",
+      clientId: otherClientId,
+      loanProductId: 28,
+      loanProductName: "Synthetic Alternative",
+    },
+  };
+  const request = vi.fn<CustomerSession["request"]>().mockImplementation(async (path, o) => {
+    if (path === "loanproducts") return { status: 200, ok: true, data: products };
+    if (path.startsWith("loanproducts/"))
+      return { status: 200, ok: true, data: product(Number(path.split("/")[1])) };
+    if (path === "loans/template") {
+      const targetClient = Number(o.query?.clientId);
+      const targetProduct = Number(o.query?.productId ?? 27);
+      return {
+        status: 200,
+        ok: true,
+        data: {
+          ...template(targetProduct),
+          clientId: targetClient,
+          clientName: targetClient === otherClientId ? "Client B" : "Client A",
+        },
+      };
+    }
+    if (path === `clients/${clientId}/accounts`)
+      return { status: 200, ok: true, data: { loanAccounts: [{ id: 473, productName: "Loan A" }] } };
+    if (path === `clients/${otherClientId}/accounts`)
+      return {
+        status: 200,
+        ok: true,
+        data: { loanAccounts: [{ id: 474, productName: "Loan B" }] },
+      };
+    if (path === "loans" && o.method === "POST") {
+      const body = o.body as { clientId: number };
+      if (body.clientId === clientId) return { status: 500, ok: false, data: {} };
+      return { status: 200, ok: true, data: { resourceId: 474, loanId: 474 } };
+    }
+    if (path === "loans/473" || path === "loans/474")
+      return { status: 200, ok: true, data: records[Number(path.split("/")[1])] };
+    throw new Error(`Unexpected synthetic route: ${path}`);
+  });
+  const client = createLoanClient({
+    identity: { ...login, clients: [clientId, otherClientId] },
+    request,
+    expiresAt: Date.now() + 900000,
+    logout: vi.fn(),
+  });
+  render(
+    <I18nProvider>
+      <LoanApplication
+        client={client}
+        clients={[clientId, otherClientId]}
+        onExpired={vi.fn()}
+        onClose={vi.fn()}
+      />
+    </I18nProvider>,
+  );
+
+  const clientSelect = (await screen.findByLabelText("Cliente autorizado")) as HTMLSelectElement;
+  await waitFor(() => expect(clientSelect.disabled).toBe(false));
+  expect(clientSelect.value).toBe("");
+
+  fireEvent.change(clientSelect, { target: { value: String(clientId) } });
+  await screen.findByRole("button", { name: "Loan A · ID de solicitud: 473" });
+  await select();
+  click("Revisar solicitud de préstamo");
+  await screen.findByRole("region", { name: "Revisar solicitud de préstamo" });
+  click("Confirmar solicitud de préstamo");
+
+  await screen.findByRole("alert");
+  await screen.findByText(/La solicitud anterior está enviada o sin confirmar/);
+  expect(clientSelect.value).toBe(String(clientId));
+  expect(clientSelect.disabled).toBe(false);
+
+  fireEvent.change(clientSelect, { target: { value: String(otherClientId) } });
+  await screen.findByRole("button", { name: "Loan B · ID de solicitud: 474" });
+  expect(clientSelect.value).toBe(String(otherClientId));
+  expect(clientSelect.disabled).toBe(false);
+  expect(screen.queryByText(/La solicitud anterior está enviada o sin confirmar/)).toBeNull();
+
+  const productSelect = screen.getByLabelText("Producto de préstamo") as HTMLSelectElement;
+  await waitFor(() => expect(productSelect.disabled).toBe(false));
+  fireEvent.change(productSelect, { target: { value: "28" } });
+  await waitFor(() =>
+    expect((screen.getByLabelText("Monto solicitado") as HTMLInputElement).value).toBe("2000"),
+  );
+  click("Revisar solicitud de préstamo");
+  await screen.findByRole("region", { name: "Revisar solicitud de préstamo" });
+  click("Confirmar solicitud de préstamo");
+
+  await screen.findByRole("heading", { name: "Detalle de la solicitud" });
+  expect(screen.getByText("2000 MXN")).toBeTruthy();
+  expect(clientSelect.value).toBe(String(otherClientId));
+  expect(clientSelect.disabled).toBe(false);
+
+  fireEvent.change(clientSelect, { target: { value: String(clientId) } });
+  await screen.findByRole("button", { name: "Loan A · ID de solicitud: 473" });
+  await screen.findByText(/La solicitud anterior está enviada o sin confirmar/);
+  expect(clientSelect.value).toBe(String(clientId));
+  expect(clientSelect.disabled).toBe(false);
+  expect(screen.queryByLabelText("Producto de préstamo")).toBeNull();
+  expect(request.mock.calls.filter(([, o]) => o.method === "POST")).toHaveLength(2);
+});
+
+it("does not preload another client's lastId before selection when reopening with multiple clients", async () => {
+  const otherClientId = 9002;
+  const s = setup([clientId, otherClientId]);
+  const clientSelect = (await screen.findByLabelText("Cliente autorizado")) as HTMLSelectElement;
+  fireEvent.change(clientSelect, { target: { value: String(clientId) } });
+  await select();
+  click("Revisar solicitud de préstamo");
+  await screen.findByRole("region", { name: "Revisar solicitud de préstamo" });
+  click("Confirmar solicitud de préstamo");
+  await screen.findByRole("heading", { name: "Detalle de la solicitud" });
+
+  s.unmount();
+  render(
+    <I18nProvider>
+      <LoanApplication
+        client={s.client}
+        clients={[clientId, otherClientId]}
+        onExpired={vi.fn()}
+        onClose={vi.fn()}
+      />
+    </I18nProvider>,
+  );
+
+  const reopenedSelect = (await screen.findByLabelText("Cliente autorizado")) as HTMLSelectElement;
+  await waitFor(() => expect(reopenedSelect.disabled).toBe(false));
+  expect(reopenedSelect.value).toBe("");
+  expect(screen.queryByRole("heading", { name: "Detalle de la solicitud" })).toBeNull();
+
+  fireEvent.change(reopenedSelect, { target: { value: String(clientId) } });
+  await screen.findByRole("heading", { name: "Detalle de la solicitud" });
+  expect(reopenedSelect.value).toBe(String(clientId));
+  expect(reopenedSelect.disabled).toBe(false);
+});

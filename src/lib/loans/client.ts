@@ -450,10 +450,11 @@ export function parseLoan(data: unknown, clients: readonly number[], id: number)
 
 /** One per customer login. Locks survive closing the UI. Only reads may be retried by CustomerSession. */
 export function createLoanClient(session: CustomerSession) {
-  let busy = false,
-    createBlocked = false;
-  let lastId: number | undefined;
-  let createdFor: { clientId: number; productId: number } | undefined;
+  let busy = false;
+  const createBlockedClients = new Set<number>();
+  const lastCreated = new Map<number, { id: number; productId: number }>();
+  const createdByLoan = new Map<number, { clientId: number; productId: number }>();
+  let latestId: number | undefined;
   const blocked = new Set<number>();
   const templates = new Map<string, Template>();
   let products: Option[] = [];
@@ -537,14 +538,15 @@ export function createLoanClient(session: CustomerSession) {
     templates.set(`${clientId}:${productId}`, template);
     return structuredClone(template);
   }
-  async function details(id: number) {
+  async function details(id: number, signal?: AbortSignal) {
     if (!positiveId(id)) throw new LoanError("denied");
-    const loan = parseLoan(await request(`loans/${id}`), session.identity.clients, id);
-    if (
-      id === lastId &&
-      createdFor &&
-      (loan.clientId !== createdFor.clientId || loan.productId !== createdFor.productId)
-    )
+    const loan = parseLoan(
+      await request(`loans/${id}`, "GET", undefined, undefined, signal),
+      session.identity.clients,
+      id,
+    );
+    const expected = createdByLoan.get(id);
+    if (expected && (loan.clientId !== expected.clientId || loan.productId !== expected.productId))
       return malformed();
     return loan;
   }
@@ -572,7 +574,8 @@ export function createLoanClient(session: CustomerSession) {
   }
   async function mutate(clientId: number, productId: number, values: Values, id?: number) {
     authorize(clientId);
-    if (busy || (id ? blocked.has(id) : createBlocked)) throw new LoanError("locked");
+    if (busy || (id ? blocked.has(id) : createBlockedClients.has(clientId)))
+      throw new LoanError("locked");
     const previous = templates.get(`${clientId}:${productId}`);
     if (!previous) throw new LoanError("invalid");
     const body = payload(previous, values, id !== undefined);
@@ -589,13 +592,14 @@ export function createLoanClient(session: CustomerSession) {
       if (fresh.fingerprint !== previous.fingerprint) throw new LoanError("changed");
       dispatched = true;
       if (id) blocked.add(id);
-      else createBlocked = true;
+      else createBlockedClients.add(clientId);
       const data = await request(id ? `loans/${id}` : "loans", id ? "PUT" : "POST", body);
       const resourceId = commandId(data, id);
       acknowledged = true;
       if (!id) {
-        lastId = resourceId;
-        createdFor = { clientId, productId };
+        latestId = resourceId;
+        lastCreated.set(clientId, { id: resourceId, productId });
+        createdByLoan.set(resourceId, { clientId, productId });
       }
       const loan = await details(resourceId);
       if (loan.clientId !== clientId || loan.productId !== productId)
@@ -614,7 +618,7 @@ export function createLoanClient(session: CustomerSession) {
       }
       if (id) blocked.delete(id);
       else if (!dispatched || ["invalid", "denied", "expired", "changed"].includes(error.code))
-        createBlocked = false;
+        createBlockedClients.delete(clientId);
       throw error;
     } finally {
       busy = false;
@@ -627,11 +631,13 @@ export function createLoanClient(session: CustomerSession) {
     list,
     details,
     get createBlocked() {
-      return createBlocked;
+      return createBlockedClients.size > 0;
     },
     get lastId() {
-      return lastId;
+      return latestId;
     },
+    isCreateBlocked: (clientId: number) => createBlockedClients.has(clientId),
+    lastIdFor: (clientId: number) => lastCreated.get(clientId)?.id,
     isBlocked: (id: number) => blocked.has(id),
     submit: (t: Template, values: Values) => mutate(t.clientId, t.productId, values),
     update: (loan: Loan, values: Values) => mutate(loan.clientId, loan.productId, values, loan.id),
