@@ -105,7 +105,7 @@ it("downloads a report successfully without ending the session", async () => {
       "runreports/Statement",
       expect.objectContaining({
         method: "GET",
-        query: { "output-type": "PDF" },
+        query: { exportPDF: "true", "output-type": "PDF" },
       }),
     ),
   );
