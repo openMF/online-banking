@@ -67,7 +67,7 @@ it("returns the downloaded blob on success", async () => {
     "runreports/ClientSummary",
     expect.objectContaining({
       method: "GET",
-      query: { R_clientId: "81", "output-type": "PDF" },
+      query: { R_clientId: "81", exportPDF: "true", "output-type": "PDF" },
     }),
   );
 });
