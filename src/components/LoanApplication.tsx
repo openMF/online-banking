@@ -102,6 +102,7 @@ export function LoanApplication({
     setLoading(true);
     setError(undefined);
     setTemplate(undefined);
+    setValues({});
     setProductId("");
     setAccounts([]);
     setLoan(undefined);
@@ -113,16 +114,18 @@ export function LoanApplication({
         if (controller.signal.aborted) return;
         setProducts(options);
         if (clientId) {
-          const eligible = await client.eligibleProducts(Number(clientId), controller.signal);
+          const selectedId = Number(clientId);
+          const eligible = await client.eligibleProducts(selectedId, controller.signal);
           if (controller.signal.aborted) return;
           setProducts(eligible);
-          const list = await client.list(Number(clientId), controller.signal);
+          const list = await client.list(selectedId, controller.signal);
           if (controller.signal.aborted) return;
           setAccounts(list);
-        }
-        if (client.lastId) {
-          const current = await client.details(client.lastId);
-          if (!controller.signal.aborted) setLoan(current);
+          const lastCreatedId = client.lastIdFor(selectedId);
+          if (lastCreatedId) {
+            const current = await client.details(lastCreatedId, controller.signal);
+            if (!controller.signal.aborted) setLoan(current);
+          }
         }
       } catch (e) {
         if (!controller.signal.aborted) fail(e);
@@ -190,6 +193,7 @@ export function LoanApplication({
   }
   async function refresh() {
     await run(async () => {
+      const selectedId = clientId ? Number(clientId) : undefined;
       if (loan) {
         const next = await client.details(loan.id);
         if (mounted.current) {
@@ -197,12 +201,15 @@ export function LoanApplication({
           setEditing(false);
           setTemplate(undefined);
         }
-      } else if (client.lastId) {
-        const next = await client.details(client.lastId);
-        if (mounted.current) setLoan(next);
+      } else if (selectedId) {
+        const lastCreatedId = client.lastIdFor(selectedId);
+        if (lastCreatedId) {
+          const next = await client.details(lastCreatedId);
+          if (mounted.current) setLoan(next);
+        }
       }
-      if (clientId) {
-        const list = await client.list(Number(clientId));
+      if (selectedId) {
+        const list = await client.list(selectedId);
         if (mounted.current) setAccounts(list);
       }
     });
@@ -257,7 +264,12 @@ export function LoanApplication({
       }
     });
   }
-  const writeBlocked = loan ? client.isBlocked(loan.id) : client.createBlocked;
+  const selectedClientId = clientId ? Number(clientId) : undefined;
+  const writeBlocked = loan
+    ? client.isBlocked(loan.id)
+    : selectedClientId != null
+      ? client.isCreateBlocked(selectedClientId)
+      : false;
   const fields =
     template?.fields.filter(
       (f) => !editing || (f.key !== "submittedOnDate" && !f.key.startsWith("chargeDate")),
@@ -305,8 +317,18 @@ export function LoanApplication({
         {t("Cliente autorizado")}
         <select
           value={clientId}
-          disabled={busy || loading || Boolean(loan)}
-          onChange={(e) => setClientId(e.target.value)}
+          disabled={busy || loading}
+          onChange={(e) => {
+            setClientId(e.target.value);
+            setProductId("");
+            setTemplate(undefined);
+            setValues({});
+            setAccounts([]);
+            setLoan(undefined);
+            setEditing(false);
+            setReview(false);
+            setError(undefined);
+          }}
         >
           <option value="">{t("Selecciona una opción")}</option>
           {clients.map((id) => (

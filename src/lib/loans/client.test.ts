@@ -454,3 +454,85 @@ for (const operation of ["update", "withdraw"] as const)
     ).rejects.toMatchObject({ code: "expired" });
     expect(writes(s)).toHaveLength(1);
   });
+
+it("isolates uncertain creation locks, lastId and product bindings per clientId", async () => {
+  const otherClientId = 9002;
+  let failClientA = true;
+  const createdByClient: Record<number, ReturnType<typeof loan>> = {
+    [clientId]: { ...loan(), id: 473, clientId, loanProductId: 27 },
+    [otherClientId]: { ...loan(undefined, 2000), id: 474, clientId: otherClientId, loanProductId: 28 },
+  };
+  const request = vi.fn<CustomerSession["request"]>().mockImplementation(async (path, options) => {
+    if (path === "loanproducts") return { status: 200, ok: true, data: products };
+    if (path.startsWith("loanproducts/"))
+      return { status: 200, ok: true, data: product(Number(path.split("/")[1])) };
+    if (path === "loans/template")
+      return {
+        status: 200,
+        ok: true,
+        data: {
+          ...template(Number(options.query?.productId ?? productId)),
+          clientId: Number(options.query?.clientId),
+        },
+      };
+    if (path === "loans" && options.method === "POST") {
+      const body = options.body as { clientId: number };
+      if (body.clientId === clientId && failClientA) return { status: 500, ok: false, data: {} };
+      const id = body.clientId === otherClientId ? 474 : 473;
+      return { status: 200, ok: true, data: { resourceId: id, loanId: id } };
+    }
+    if (path === "loans/473") return { status: 200, ok: true, data: createdByClient[clientId] };
+    if (path === "loans/474") return { status: 200, ok: true, data: createdByClient[otherClientId] };
+    throw new Error(`Unexpected path: ${path}`);
+  });
+  const client = createLoanClient({
+    identity: { ...login, clients: [clientId, otherClientId] },
+    request,
+    expiresAt: Date.now() + 900000,
+    logout: vi.fn(),
+  });
+  await client.loadProducts();
+  const templateA = await client.loadTemplate(clientId, 27);
+  const templateB = await client.loadTemplate(otherClientId, 28);
+
+  await expect(client.submit(templateA, valuesFor(templateA))).rejects.toMatchObject({
+    code: "uncertain",
+  });
+  expect(client.isCreateBlocked(clientId)).toBe(true);
+  expect(client.lastIdFor(clientId)).toBeUndefined();
+
+  expect(client.isCreateBlocked(otherClientId)).toBe(false);
+  expect(client.lastIdFor(otherClientId)).toBeUndefined();
+
+  const createdB = await client.submit(templateB, valuesFor(templateB));
+  expect(createdB.id).toBe(474);
+  expect(createdB.clientId).toBe(otherClientId);
+  expect(client.isCreateBlocked(otherClientId)).toBe(true);
+  expect(client.lastIdFor(otherClientId)).toBe(474);
+
+  expect(client.isCreateBlocked(clientId)).toBe(true);
+  expect(client.lastIdFor(clientId)).toBeUndefined();
+  await expect(client.submit(templateA, valuesFor(templateA))).rejects.toMatchObject({
+    code: "locked",
+  });
+  expect(request.mock.calls.filter(([, o]) => o.method === "POST")).toHaveLength(2);
+
+  // Even if Client A also has a separate acknowledged creation resource in another client instance,
+  // per-loan bindings stay isolated by resource id across multiple clients.
+  failClientA = false;
+  const client2 = createLoanClient({
+    identity: { ...login, clients: [clientId, otherClientId] },
+    request,
+    expiresAt: Date.now() + 900000,
+    logout: vi.fn(),
+  });
+  await client2.loadProducts();
+  const t2A = await client2.loadTemplate(clientId, 27);
+  const t2B = await client2.loadTemplate(otherClientId, 28);
+  await client2.submit(t2A, valuesFor(t2A));
+  await client2.submit(t2B, valuesFor(t2B));
+  expect(client2.lastIdFor(clientId)).toBe(473);
+  expect(client2.lastIdFor(otherClientId)).toBe(474);
+  createdByClient[clientId] = { ...loan(), id: 473, clientId: otherClientId, loanProductId: 27 };
+  await expect(client2.details(473)).rejects.toMatchObject({ code: "malformed" });
+});
