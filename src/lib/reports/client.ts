@@ -122,7 +122,8 @@ export function createReportsClient(session: CustomerSession) {
         ...parameters,
         ...(format === "CSV"
           ? { exportCSV: "true" }
-          : { "output-type": "PDF" }),
+          : // Table reports need exportPDF; Pentaho and BIRT reports read output-type.
+            { exportPDF: "true", "output-type": "PDF" }),
       };
 
       if (!session.download) {
