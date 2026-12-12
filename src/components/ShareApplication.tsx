@@ -93,7 +93,15 @@ export function ShareApplication({
     if (!mounted.current) return;
     const next = e instanceof ShareApplicationError ? e : new ShareApplicationError("unavailable");
     setError(next);
-    if (next.code === "expired") callbacks.current.onExpired();
+    if (next.code === "expired") {
+      callbacks.current.onExpired();
+      return;
+    }
+    setReview(false);
+    if (next.code === "changed") {
+      setProductId("");
+      setTerms(undefined);
+    }
   }
   useEffect(() => {
     mounted.current = true;
