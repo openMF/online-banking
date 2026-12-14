@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { SelfServiceConfigError } from "../self-service-config";
 import { createAuthenticationClient } from "./client";
 
 const config = {
@@ -423,4 +424,37 @@ it("cancels protected in-flight requests when logout discards the credential", a
   transport.mockResolvedValue(new Response(JSON.stringify({ status: "success" })));
   await session.logout();
   await assertion;
+});
+
+it("requests and downloads resources with safe percent-encoded path segments", async () => {
+  const { client, transport } = fake();
+  const session = await client.login("user", "pass");
+  transport.mockResolvedValueOnce(new Response(JSON.stringify([])));
+  transport.mockResolvedValueOnce(new Response("id,name\n", { status: 200 }));
+
+  await session.request("runreports/Client%20Listing/parameters", { method: "GET" });
+  await session.download!("runreports/Client%20Listing", { method: "GET" });
+
+  expect(String(transport.mock.calls[1][0])).toBe(
+    `${config.baseUrl}/runreports/Client%20Listing/parameters`,
+  );
+  expect(String(transport.mock.calls[2][0])).toBe(`${config.baseUrl}/runreports/Client%20Listing`);
+});
+
+it("preserves SelfServiceConfigError instead of converting rejected resource paths into network or offline errors", async () => {
+  const { client, transport } = fake();
+  const session = await client.login("user", "pass");
+  const count = transport.mock.calls.length;
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+
+  for (const resource of ["clients/%2e%2e", "clients/%2fsecret", "runreports/100%"]) {
+    await expect(session.request(resource, { method: "GET" })).rejects.toBeInstanceOf(
+      SelfServiceConfigError,
+    );
+    await expect(session.download!(resource, { method: "GET" })).rejects.toBeInstanceOf(
+      SelfServiceConfigError,
+    );
+  }
+
+  expect(transport).toHaveBeenCalledTimes(count);
 });

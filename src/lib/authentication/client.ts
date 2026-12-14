@@ -5,7 +5,11 @@ import {
   type RetryEnv,
   type RetryPolicy,
 } from "../network";
-import { buildSelfServiceUrl, type SelfServiceConfig } from "../self-service-config";
+import {
+  buildSelfServiceUrl,
+  SelfServiceConfigError,
+  type SelfServiceConfig,
+} from "../self-service-config";
 import { getSelfServiceConfig } from "../self-service";
 
 export type AuthenticationFailure =
@@ -226,6 +230,8 @@ export function createAuthenticationClient({
         retryAfter: response.headers?.get("Retry-After") ?? null,
       };
     } catch (error) {
+      if (error instanceof SelfServiceConfigError) throw error;
+
       if (controller.signal.aborted) {
         throw new AuthenticationError(timedOut ? "timeout" : "cancelled");
       }
@@ -436,6 +442,8 @@ export function createAuthenticationClient({
                 contentType: response.headers.get("Content-Type") ?? "",
               };
             } catch (error) {
+              if (error instanceof SelfServiceConfigError) throw error;
+
               if (error instanceof AuthenticationError) throw error;
 
               if (signal.aborted) {
