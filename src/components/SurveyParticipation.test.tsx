@@ -18,10 +18,12 @@ cleanup,
 import { SurveyParticipation } from "./SurveyParticipation";
 
 import {
+createSurveyClient,
 SurveyError,
 type Survey,
 type SurveyClient,
 } from "../lib/surveys/client";
+import type { CustomerSession } from "../lib/authentication/client";
 
 vi.mock("../i18n", () => ({
 useI18n: () => ({ t: (value: string) => value }),
@@ -54,12 +56,14 @@ submit = vi.fn().mockResolvedValue(undefined),
 clients = [123],
 onExpired = vi.fn(),
 onClose = vi.fn(),
-isBlocked = false,
+isBlocked = false as boolean | ((surveyId: number, clientId?: number) => boolean),
 } = {}) {
 const client = {
 list,
 submit,
-isBlocked: vi.fn().mockReturnValue(isBlocked),
+isBlocked: vi.fn((surveyId: number, clientId?: number) =>
+  typeof isBlocked === "function" ? isBlocked(surveyId, clientId) : isBlocked,
+),
 } as unknown as SurveyClient;
 
 const result = render( <SurveyParticipation
@@ -346,7 +350,7 @@ expect(submit).toHaveBeenCalledOnce();
 });
 
 it("disables surveys that have already been submitted", async () => {
-setup({
+const { client } = setup({
 isBlocked: true,
 });
 
@@ -356,8 +360,124 @@ const button = await screen.findByRole("button", {
 });
 
 expect(button).toHaveProperty("disabled", true);
+expect(client.isBlocked).toHaveBeenCalledWith(1, 123);
+});
 
+it("disables submit after an uncertain failure and allows retry after HTTP 400 validation errors", async () => {
+const request = vi.fn()
+  .mockResolvedValueOnce({ status: 200, data: [survey] })
+  .mockResolvedValueOnce({ status: 400 })
+  .mockResolvedValueOnce({ status: 500 });
+const client = createSurveyClient({
+  identity: { clients: [123] },
+  request,
+} as unknown as CustomerSession);
 
+render(
+  <SurveyParticipation
+    client={client}
+    clients={[123]}
+    onExpired={vi.fn()}
+    onClose={vi.fn()}
+  />,
+);
+
+fireEvent.click(await screen.findByRole("button", { name: "Customer Satisfaction" }));
+fireEvent.click(screen.getByLabelText("Excellent"));
+
+const submitButton = screen.getByRole("button", { name: "Enviar respuestas" });
+fireEvent.click(submitButton);
+
+expect(
+  await screen.findByText(
+    "La encuesta o las respuestas han cambiado. Actualiza la lista e inténtalo de nuevo.",
+  ),
+).not.toBeNull();
+expect(submitButton).toHaveProperty("disabled", false);
+
+fireEvent.click(submitButton);
+
+expect(
+  await screen.findByText(
+    "No pudimos confirmar el envío. No vuelvas a enviarlo; contacta con tu institución.",
+  ),
+).not.toBeNull();
+expect(submitButton).toHaveProperty("disabled", true);
+
+fireEvent.click(screen.getByRole("button", { name: "Volver a las encuestas" }));
+expect(screen.getByRole("button", { name: "Customer Satisfaction" })).toHaveProperty(
+  "disabled",
+  true,
+);
+});
+
+it("isolates survey blocking per client in both the form and survey list", async () => {
+const request = vi.fn()
+  .mockResolvedValueOnce({ status: 200, data: [survey] })
+  .mockResolvedValueOnce({ status: 500 })
+  .mockResolvedValueOnce({ status: 200 });
+const client = createSurveyClient({
+  identity: { clients: [123, 456] },
+  request,
+} as unknown as CustomerSession);
+
+render(
+  <SurveyParticipation
+    client={client}
+    clients={[123, 456]}
+    onExpired={vi.fn()}
+    onClose={vi.fn()}
+  />,
+);
+
+const select = await screen.findByLabelText("Cliente autorizado");
+const listButton = await screen.findByRole("button", { name: "Customer Satisfaction" });
+expect(listButton).toHaveProperty("disabled", true);
+
+fireEvent.change(select, { target: { value: "123" } });
+expect(listButton).toHaveProperty("disabled", false);
+
+fireEvent.click(listButton);
+fireEvent.click(screen.getByLabelText("Excellent"));
+fireEvent.click(screen.getByRole("button", { name: "Enviar respuestas" }));
+
+expect(
+  await screen.findByText(
+    "No pudimos confirmar el envío. No vuelvas a enviarlo; contacta con tu institución.",
+  ),
+).not.toBeNull();
+const submitButton = screen.getByRole("button", { name: "Enviar respuestas" });
+expect(submitButton).toHaveProperty("disabled", true);
+
+fireEvent.change(select, { target: { value: "456" } });
+expect(
+  screen.queryByText(
+    "No pudimos confirmar el envío. No vuelvas a enviarlo; contacta con tu institución.",
+  ),
+).toBeNull();
+expect(submitButton).toHaveProperty("disabled", false);
+
+fireEvent.change(select, { target: { value: "" } });
+expect(submitButton).toHaveProperty("disabled", true);
+
+fireEvent.change(select, { target: { value: "456" } });
+expect(submitButton).toHaveProperty("disabled", false);
+
+fireEvent.click(screen.getByRole("button", { name: "Volver a las encuestas" }));
+const listButtonFor456 = screen.getByRole("button", { name: "Customer Satisfaction" });
+expect(listButtonFor456).toHaveProperty("disabled", false);
+
+fireEvent.change(select, { target: { value: "123" } });
+expect(listButtonFor456).toHaveProperty("disabled", true);
+
+fireEvent.change(select, { target: { value: "456" } });
+fireEvent.click(listButtonFor456);
+fireEvent.click(screen.getByLabelText("Excellent"));
+fireEvent.click(screen.getByRole("button", { name: "Enviar respuestas" }));
+
+expect(
+  await screen.findByText("¡Respuestas enviadas correctamente!"),
+).not.toBeNull();
 });
 
 it("shows a message when no authorized clients exist", async () => {
