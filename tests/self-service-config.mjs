@@ -154,18 +154,60 @@ test("resource paths cannot reset the origin, traverse, or duplicate API prefixe
     "https://evil.example",
     "../clients",
     "clients/../loans",
+    "clients/.",
+    "clients/..",
     "clients?x=1",
     "clients#x",
     "clients\n",
+    "clients/%2e",
     "clients/%2e%2e",
+    "clients/%2E%2E",
+    "clients/.%2e",
+    "clients/%252e",
+    "clients/%252e%252e",
+    "clients/%2fsecret",
+    "clients/%2Fsecret",
+    "clients/%252fsecret",
+    "clients/%5csecret",
+    "clients/%5Csecret",
+    "clients/%255csecret",
+    "clients%3Fx=1",
+    "clients%253fx=1",
+    "clients%23x",
+    "clients%2523x",
+    "clients/%00",
+    "clients/%2500",
+    "clients/%0a",
+    "clients/%7f",
+    "runreports/100%",
+    "runreports/Client%2",
+    "runreports/%ZZ",
+    "runreports/%E0%A4%A",
     "v1/self/clients",
     "api/v1/self/clients",
+    "v1/s%65lf/clients",
+    "v1/%2573elf/clients",
+    "v1%252fself/clients",
+    "V1/SELF/clients",
+    "api/v1/s%65lf/clients",
   ]) {
     assert.throws(() => buildSelfServiceUrl(valid, resource), SelfServiceConfigError);
   }
   const url = buildSelfServiceUrl(valid, "clients/123/accounts");
   url.searchParams.set("type", "savings");
   assert.equal(url.href, `${valid.baseUrl}/clients/123/accounts?type=savings`);
+});
+
+test("resource paths allow safe percent-encoded segments such as report names with spaces or punctuation", () => {
+  for (const resource of [
+    "runreports/Client%20Listing",
+    "runreports/Client%20Listing/parameters",
+    "runreports/Active%20Loans%20-%20Summary%20(v1.2)",
+    "runreports/Pr%C3%A9stamos%20Activos",
+    "runreports/100%25%20Paid%20Loans",
+  ]) {
+    assert.equal(buildSelfServiceUrl(valid, resource).href, `${valid.baseUrl}/${resource}`);
+  }
 });
 
 test("every consumer awaits the same validated config before constructing an endpoint", async () => {

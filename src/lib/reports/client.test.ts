@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { AuthenticationError, type CustomerSession } from "../authentication/client";
-import { buildSelfServiceUrl } from "../self-service-config";
+import { buildSelfServiceUrl, SelfServiceConfigError } from "../self-service-config";
 import { createReportsClient, ReportsError } from "./client";
 
 const config = {
@@ -38,6 +38,28 @@ it("requests the self-service report resources as relative paths the session acc
     "runreports/ClientSummary/parameters",
     "runreports/ClientSummary",
     "runreports/ClientSummary",
+  ]);
+  for (const path of paths) {
+    expect(String(buildSelfServiceUrl(config, path))).toBe(`${config.baseUrl}/${path}`);
+  }
+});
+
+it("encodes multi-word and punctuated Fineract report names into valid self-service URLs", async () => {
+  const { client, request, download } = setup();
+  for (const reportName of ["Client Listing", "Active Loans - Summary (v1.2)"]) {
+    await client.parameters(reportName);
+    await client.run(reportName, { R_clientId: "81" });
+    await client.download(reportName, { R_clientId: "81" }, "CSV");
+  }
+
+  const paths = [...request.mock.calls, ...download.mock.calls].map(([path]) => path);
+  expect(paths).toEqual([
+    "runreports/Client%20Listing/parameters",
+    "runreports/Client%20Listing",
+    "runreports/Active%20Loans%20-%20Summary%20(v1.2)/parameters",
+    "runreports/Active%20Loans%20-%20Summary%20(v1.2)",
+    "runreports/Client%20Listing",
+    "runreports/Active%20Loans%20-%20Summary%20(v1.2)",
   ]);
   for (const path of paths) {
     expect(String(buildSelfServiceUrl(config, path))).toBe(`${config.baseUrl}/${path}`);
@@ -99,4 +121,18 @@ it("wraps other download failures as ReportsError", async () => {
   const httpError = await client.download("ClientSummary", {}, "CSV").catch((e: unknown) => e);
   expect(httpError).toBeInstanceOf(ReportsError);
   expect(httpError).toMatchObject({ message: "Report download failed (500).", status: 500 });
+});
+
+it("masks SelfServiceConfigError details behind the caller fallback message", async () => {
+  const { client, request, download } = setup();
+  request.mockRejectedValueOnce(new SelfServiceConfigError("Internal endpoint config detail."));
+  download.mockRejectedValueOnce(new SelfServiceConfigError("Internal endpoint config detail."));
+
+  const listError = await client.list().catch((e: unknown) => e);
+  expect(listError).toBeInstanceOf(ReportsError);
+  expect(listError).toMatchObject({ message: "Unable to load reports.", status: undefined });
+
+  const downloadError = await client.download("ClientSummary", {}, "PDF").catch((e: unknown) => e);
+  expect(downloadError).toBeInstanceOf(ReportsError);
+  expect(downloadError).toMatchObject({ message: "Download failed.", status: undefined });
 });
