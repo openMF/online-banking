@@ -116,6 +116,11 @@ test("inactivity timeout defaults to 10 minutes and accepts 5-15", () => {
     validateSelfServiceConfig({ ...valid, inactivityTimeoutMinutes: "8" }).inactivityTimeoutMinutes,
     8,
   );
+  assert.equal(
+    validateSelfServiceConfig({ ...valid, inactivityTimeoutMinutes: "   " })
+      .inactivityTimeoutMinutes,
+    10,
+  );
 });
 
 for (const timeout of [4, 16, 0, -5, 10.5, "abc", ""]) {
