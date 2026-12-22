@@ -97,15 +97,12 @@ export function validateSelfServiceConfig(
     );
   }
   let timeoutMinutes = 10;
-  if (
-    inactivityTimeoutMinutes !== undefined &&
-    inactivityTimeoutMinutes !== null &&
-    inactivityTimeoutMinutes !== ""
-  ) {
-    const parsed =
-      typeof inactivityTimeoutMinutes === "number"
-        ? inactivityTimeoutMinutes
-        : Number(String(inactivityTimeoutMinutes).trim());
+  const trimmedTimeout =
+    typeof inactivityTimeoutMinutes === "string"
+      ? inactivityTimeoutMinutes.trim()
+      : inactivityTimeoutMinutes;
+  if (trimmedTimeout !== undefined && trimmedTimeout !== null && trimmedTimeout !== "") {
+    const parsed = typeof trimmedTimeout === "number" ? trimmedTimeout : Number(trimmedTimeout);
     if (!Number.isInteger(parsed) || parsed < 5 || parsed > 15) {
       throw new SelfServiceConfigError(
         "SELF_SERVICE_INACTIVITY_TIMEOUT_MINUTES must be an integer between 5 and 15.",
