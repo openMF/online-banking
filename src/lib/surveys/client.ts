@@ -60,7 +60,7 @@ export interface SurveyClient {
     answers: SurveyAnswer[],
     signal?: AbortSignal,
   ): Promise<void>;
-  isBlocked(surveyId: number): boolean;
+  isBlocked(surveyId: number, clientId?: number): boolean;
 }
 
 const object = (value: unknown): value is Record<string, unknown> =>
@@ -167,12 +167,16 @@ function checkStatus(status: number, method: "GET" | "POST"): void {
   if (status >= 200 && status < 300) return;
   if (status === 401) throw new SurveyError("expired");
   if (status === 403 || status === 404) throw new SurveyError("denied");
-  if (status === 409) throw new SurveyError("invalid");
+  if (status === 409 || (method === "POST" && (status === 400 || status === 422))) {
+    throw new SurveyError("invalid");
+  }
   throw new SurveyError(method === "POST" ? "uncertain" : "unavailable");
 }
 
+const blockKey = (clientId: number, surveyId: number) => `${clientId}:${surveyId}`;
+
 export function createSurveyClient(session: CustomerSession): SurveyClient {
-  const blocked = new Set<number>();
+  const blocked = new Set<string>();
 
   async function list(signal?: AbortSignal): Promise<Survey[]> {
     try {
@@ -210,7 +214,8 @@ export function createSurveyClient(session: CustomerSession): SurveyClient {
       throw new SurveyError("invalid");
     }
 
-    if (blocked.has(survey.id)) {
+    const key = blockKey(clientId, survey.id);
+    if (blocked.has(key)) {
       throw new SurveyError("uncertain");
     }
 
@@ -239,7 +244,7 @@ export function createSurveyClient(session: CustomerSession): SurveyClient {
 
     // Block repeat submissions once the request is dispatched. A network failure
     // cannot prove whether the server accepted the scorecard.
-    blocked.add(survey.id);
+    blocked.add(key);
 
     try {
       const response = await session.request(`surveys/scorecards/${survey.id}`, {
@@ -259,7 +264,7 @@ export function createSurveyClient(session: CustomerSession): SurveyClient {
 
       // A definite rejection can be corrected and retried.
       if (safe.code === "invalid" || safe.code === "denied" || safe.code === "expired") {
-        blocked.delete(survey.id);
+        blocked.delete(key);
       }
 
       throw safe;
@@ -269,6 +274,7 @@ export function createSurveyClient(session: CustomerSession): SurveyClient {
   return {
     list,
     submit,
-    isBlocked: (surveyId) => blocked.has(surveyId),
+    isBlocked: (surveyId, clientId) =>
+      positiveId(surveyId) && positiveId(clientId) && blocked.has(blockKey(clientId, surveyId)),
   };
 }

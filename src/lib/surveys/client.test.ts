@@ -125,9 +125,11 @@ it("rejects malformed survey data", async () => {
 });
 
 it.each([
+  [400, "unavailable"],
   [401, "expired"],
   [403, "denied"],
   [404, "denied"],
+  [422, "unavailable"],
   [500, "unavailable"],
 ])("maps GET status %i to %s", async (status, code) => {
   const { client } = setup(
@@ -233,7 +235,7 @@ it("blocks duplicate submissions after success", async () => {
 
   await client.submit(123, survey, answers);
 
-  expect(client.isBlocked(1)).toBe(true);
+  expect(client.isBlocked(1, 123)).toBe(true);
 
   await expect(
     client.submit(123, survey, answers),
@@ -250,12 +252,12 @@ it("keeps the survey blocked after an uncertain server error", async () => {
     client.submit(123, survey, answers),
   ).rejects.toMatchObject({ code: "uncertain" });
 
-  expect(client.isBlocked(1)).toBe(true);
+  expect(client.isBlocked(1, 123)).toBe(true);
 });
 
-it("allows retry after a definite validation rejection", async () => {
+it.each([400, 409, 422])("allows retry after a definite %i validation rejection", async (status) => {
   const request = vi.fn()
-    .mockResolvedValueOnce({ status: 409 })
+    .mockResolvedValueOnce({ status })
     .mockResolvedValueOnce({ status: 200 });
   const { client } = setup(request);
 
@@ -263,11 +265,46 @@ it("allows retry after a definite validation rejection", async () => {
     client.submit(123, survey, answers),
   ).rejects.toMatchObject({ code: "invalid" });
 
-  expect(client.isBlocked(1)).toBe(false);
+  expect(client.isBlocked(1, 123)).toBe(false);
 
   await client.submit(123, survey, answers);
 
   expect(request).toHaveBeenCalledTimes(2);
+  expect(client.isBlocked(1, 123)).toBe(true);
+});
+
+it("isolates blocked state per client and preserves another client's block on validation errors", async () => {
+  const request = vi.fn()
+    .mockResolvedValueOnce({ status: 500 })
+    .mockResolvedValueOnce({ status: 400 })
+    .mockResolvedValueOnce({ status: 200 });
+  const { client } = setup(request, [123, 456]);
+
+  await expect(client.submit(123, survey, answers)).rejects.toMatchObject({ code: "uncertain" });
+  expect(client.isBlocked(1, 123)).toBe(true);
+  expect(client.isBlocked(1, 456)).toBe(false);
+
+  await expect(client.submit(456, survey, answers)).rejects.toMatchObject({ code: "invalid" });
+  expect(client.isBlocked(1, 123)).toBe(true);
+  expect(client.isBlocked(1, 456)).toBe(false);
+
+  await client.submit(456, survey, answers);
+  expect(client.isBlocked(1, 456)).toBe(true);
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it("returns false from isBlocked when clientId is omitted or invalid", async () => {
+  const request = vi.fn().mockResolvedValue({ status: 200 });
+  const { client } = setup(request, [123]);
+
+  await client.submit(123, survey, answers);
+
+  expect(client.isBlocked(1, 123)).toBe(true);
+  expect(client.isBlocked(1)).toBe(false);
+  expect(client.isBlocked(1, 0)).toBe(false);
+  expect(client.isBlocked(1, -1)).toBe(false);
+  expect(client.isBlocked(1, Number.NaN)).toBe(false);
+  expect(client.isBlocked(0, 123)).toBe(false);
 });
 
 it("keeps the survey blocked after a network error", async () => {
@@ -278,7 +315,7 @@ it("keeps the survey blocked after a network error", async () => {
     client.submit(123, survey, answers),
   ).rejects.toMatchObject({ code: "unavailable" });
 
-  expect(client.isBlocked(1)).toBe(true);
+  expect(client.isBlocked(1, 123)).toBe(true);
 });
 });
 });

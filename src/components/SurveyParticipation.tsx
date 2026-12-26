@@ -31,6 +31,14 @@ export function SurveyParticipation({
   const outcome = useRef<HTMLHeadingElement>(null);
   const pending = useRef(false);
   const mounted = useRef(true);
+  const parsedClientId = Number(clientId);
+  const activeClientId =
+    clientId !== "" && Number.isSafeInteger(parsedClientId) && parsedClientId > 0
+      ? parsedClientId
+      : undefined;
+  const selectedBlocked = Boolean(
+    selected && activeClientId !== undefined && client.isBlocked(selected.id, activeClientId),
+  );
 
   function fail(failure: unknown) {
     if (!mounted.current) return;
@@ -86,7 +94,7 @@ export function SurveyParticipation({
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!selected || pending.current || !clientId) return;
+    if (!selected || pending.current || activeClientId === undefined || selectedBlocked) return;
 
     const questions = selected.questionDatas;
     if (questions.some((question) => answers[question.id] === undefined)) {
@@ -108,7 +116,7 @@ export function SurveyParticipation({
     setError("");
 
     try {
-      await client.submit(Number(clientId), selected, submission);
+      await client.submit(activeClientId, selected, submission);
       if (mounted.current) setSuccess(true);
     } catch (failure) {
       fail(failure);
@@ -145,7 +153,10 @@ export function SurveyParticipation({
           <select
             value={clientId}
             disabled={busy}
-            onChange={(event) => setClientId(event.target.value)}
+            onChange={(event) => {
+              setClientId(event.target.value);
+              if (selected) setError("");
+            }}
           >
             <option value="">{t("Selecciona una opción")}</option>
             {clients.map((id) => <option key={id} value={id}>{id}</option>)}
@@ -198,7 +209,11 @@ export function SurveyParticipation({
             ))}
           </fieldset>
 
-          <button className="button button-primary" type="submit" disabled={busy || loading || !clientId}>
+          <button
+            className="button button-primary"
+            type="submit"
+            disabled={busy || loading || activeClientId === undefined || selectedBlocked}
+          >
             {t(busy ? "Enviando respuestas..." : "Enviar respuestas")}
           </button>
           <button
@@ -223,7 +238,12 @@ export function SurveyParticipation({
             <button
               key={survey.id}
               className="button button-outline"
-              disabled={loading || busy || !clientId || client.isBlocked(survey.id)}
+              disabled={
+                loading ||
+                busy ||
+                activeClientId === undefined ||
+                client.isBlocked(survey.id, activeClientId)
+              }
               onClick={() => choose(survey)}
             >
               {t(survey.name)}
