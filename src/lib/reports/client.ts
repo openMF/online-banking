@@ -1,4 +1,5 @@
 import { AuthenticationError, type CustomerSession } from "../authentication/client";
+import { SelfServiceConfigError } from "../self-service-config";
 
 export type PersonalReport = string;
 
@@ -43,6 +44,9 @@ function toReportsError(error: unknown, fallback: string): ReportsError {
   // The session ended (it expired, or an earlier 401 discarded the credential).
   if (error instanceof AuthenticationError && error.code === "expired") {
     return new ReportsError("Your session has ended.", 401);
+  }
+  if (error instanceof SelfServiceConfigError) {
+    return new ReportsError(fallback);
   }
   return new ReportsError(error instanceof Error ? error.message : fallback);
 }

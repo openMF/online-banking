@@ -139,15 +139,66 @@ export function configFromEnvironment(
   );
 }
 
+const RESOURCE_SEGMENT = /^(?:[A-Za-z0-9_.!~*'()-]|%[0-9A-Fa-f]{2})+$/;
+
+function hasControlChar(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function invalidResource(): never {
+  throw new SelfServiceConfigError(
+    "Self Service resources must be relative paths without API prefixes.",
+  );
+}
+
 /** A resource is relative to /v1/self, e.g. "clients/123/accounts". */
 export function buildSelfServiceUrl(config: SelfServiceConfig, resource: string): URL {
-  if (
-    !/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(resource) ||
-    /(?:^|\/)v1\/self(?:\/|$)/.test(resource)
-  ) {
-    throw new SelfServiceConfigError(
-      "Self Service resources must be relative paths without API prefixes.",
-    );
+  if (!resource || /[\\\s?#]/.test(resource) || hasControlChar(resource)) {
+    invalidResource();
   }
-  return new URL(`${config.baseUrl}/${resource}`);
+  const decodedSegments: string[] = [];
+  for (const segment of resource.split("/")) {
+    if (!RESOURCE_SEGMENT.test(segment)) invalidResource();
+    let decoded = segment;
+    // Decode repeatedly so double/multi-encoded traversal, delimiters, or prefix segments cannot bypass checks.
+    while (true) {
+      try {
+        decoded = decodeURIComponent(decoded);
+      } catch {
+        invalidResource();
+      }
+      if (
+        !decoded ||
+        decoded === "." ||
+        decoded === ".." ||
+        /[/\\?#]/.test(decoded) ||
+        hasControlChar(decoded)
+      ) {
+        invalidResource();
+      }
+      if (!/%[0-9A-Fa-f]{2}/.test(decoded)) break;
+    }
+    decodedSegments.push(decoded);
+  }
+  const decodedPath = decodedSegments.join("/");
+  if (/(?:^|\/)v1\/self(?:\/|$)/i.test(decodedPath) || /(?:^|\/)v1\/self(?:\/|$)/i.test(resource)) {
+    invalidResource();
+  }
+  const baseUrl = config.baseUrl.replace(/\/+$/, "");
+  const base = new URL(baseUrl);
+  const url = new URL(`${baseUrl}/${resource}`);
+  const basePath = base.pathname.replace(/\/+$/, "");
+  if (
+    url.origin !== base.origin ||
+    !url.pathname.startsWith(`${basePath}/`) ||
+    url.search !== base.search ||
+    url.hash !== base.hash
+  ) {
+    invalidResource();
+  }
+  return url;
 }

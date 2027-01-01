@@ -495,6 +495,7 @@ export function createLoanSimulationClient({
         retryAfter: response.headers?.get("Retry-After") ?? null,
       };
     } catch (error) {
+      if (error instanceof SelfServiceConfigError) throw error;
       if (controller.signal.aborted)
         throw new SimulationError(timedOut ? "unavailable" : "cancelled");
       if (error instanceof SimulationError) throw error;
@@ -539,6 +540,9 @@ export function createLoanSimulationClient({
         onRetry: () => handle.retrying(),
       }).catch((error: unknown) => {
         if (error instanceof SimulationError) throw error;
+        if (error instanceof SelfServiceConfigError) {
+          throw new SimulationError(error.transient ? "unavailable" : "notConfigured");
+        }
         // A wait between tries that was cancelled ends with the reason of the signal.
         throw new SimulationError(signal?.aborted ? "cancelled" : "unavailable");
       }),
